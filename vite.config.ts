@@ -1,4 +1,4 @@
-import { copyFile } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -6,10 +6,10 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => ({
   base: mode.startsWith("pages") ? "/feira-delivery/" : "/",
   resolve: {
-    alias: mode.startsWith("pages")
+    alias: mode === "pages"
       ? [{
         find: /^\.\/entry$/,
-        replacement: resolve(process.cwd(), mode === "pages-supabase" ? "src/PublicStoreApp.tsx" : "src/PublicPreviewApp.tsx"),
+        replacement: resolve(process.cwd(), "src/PublicPreviewApp.tsx"),
       }]
       : [],
   },
@@ -39,7 +39,13 @@ export default defineConfig(({ mode }) => ({
         );
       },
       async closeBundle() {
-        if (mode.startsWith("pages")) await copyFile("dist/index.html", "dist/404.html");
+        if (!mode.startsWith("pages")) return;
+        await copyFile("dist/index.html", "dist/404.html");
+        if (mode === "pages-supabase") {
+          const adminPageDirectory = "dist/painel/feira-da-familia";
+          await mkdir(adminPageDirectory, { recursive: true });
+          await copyFile("dist/index.html", `${adminPageDirectory}/index.html`);
+        }
       },
     },
   ],

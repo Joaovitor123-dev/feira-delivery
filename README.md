@@ -45,15 +45,15 @@ O primeiro build público (`npm run build:pages`) gera uma página de apresenta�
 
 ## Publicar a vitrine conectada
 
-Depois de executar as migrations, vincular a conta responsável e cadastrar os dados reais da loja e do catálogo, use `npm run build:pages:supabase` para gerar a vitrine com catálogo remoto e envio de pedidos validado pelo banco. O build requer as variáveis em `.env.pages-supabase.local`.
+Depois de executar as migrations, vincular a conta responsável e cadastrar os dados reais da loja e do catálogo, use `npm run build:pages:supabase` para gerar a vitrine com catálogo remoto e envio de pedidos validado pelo banco. O painel com login fica em `/painel/feira-da-familia`; a página inicial continua sendo a loja pública. O build requer as variáveis em `.env.pages-supabase.local`.
 
-Os dois builds públicos abrem somente a vitrine da Feira da Família em `/feira-delivery/` e incluem metadados de busca e fallback do GitHub Pages. O painel administrativo não é incluído no build público; para testar o painel, execute `npm run dev`.
+O build Supabase publica a vitrine da Feira da Família em `/feira-delivery/` e o painel administrativo em `/feira-delivery/painel/feira-da-familia/`. Ambos usam a mesma configuração Supabase; clientes podem comprar sem entrar no painel.
 
 ## Publicar no GitHub Pages
 
-O endereço gratuito do projeto é <https://joaovitor123-dev.github.io/feira-delivery/>. O workflow `.github/workflows/pages.yml` publica automaticamente a vitrine quando há um push para `main`. No repositório, configure **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+O endereço gratuito da loja é <https://joaovitor123-dev.github.io/feira-delivery/>; o painel fica em <https://joaovitor123-dev.github.io/feira-delivery/painel/feira-da-familia/>. O workflow `.github/workflows/pages.yml` publica os dois automaticamente quando há um push para `main`. No repositório, configure **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
-Sem secrets do Supabase, o workflow publica a página de apresentação **Em breve**. Para publicar a vitrine conectada, crie os secrets `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em **Settings → Secrets and variables → Actions**. Use somente a chave `publishable`/anon — nunca `service_role` — e execute o workflow novamente em **Actions → Deploy public storefront → Run workflow**.
+Crie os secrets `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em **Settings → Secrets and variables → Actions** antes de publicar; sem eles, o workflow para em vez de publicar uma página de prévia. Use somente a chave `publishable`/anon — nunca `service_role` — e execute o workflow em **Actions → Deploy public storefront → Run workflow**.
 
 ## Limitações desta versão
 

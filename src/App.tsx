@@ -55,6 +55,17 @@ function loadAdminStore() {
   return import("./lib/adminStore");
 }
 
+function readCurrentRoute() {
+  const baseUrl = import.meta.env.BASE_URL;
+  const pathname = window.location.pathname;
+  const appPath = baseUrl !== "/" && pathname.startsWith(baseUrl)
+    ? `/${pathname.slice(baseUrl.length)}`
+    : pathname;
+  return readAppRoute(import.meta.env.MODE === "pages-supabase" && appPath === "/"
+    ? "/feira-da-familia"
+    : appPath);
+}
+
 function orderMatchesDashboardPeriod(order: Order, period: DashboardPeriod, now: Date): boolean {
   if (period === "all") return true;
   if (!order.createdAt) return false;
@@ -134,11 +145,16 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 function App() {
-  const route = readAppRoute();
+  const route = readCurrentRoute();
   const tenantSlug = route.tenantSlug;
   const isPublicStoreBuild = import.meta.env.MODE === "pages-supabase"
     || import.meta.env.VITE_PUBLIC_STOREFRONT_ONLY === "true";
-  const isCustomerStore = isPublicStoreBuild || route.isCustomerStore;
+  const isCustomerStore = import.meta.env.MODE === "pages-supabase"
+    ? route.isCustomerStore
+    : isPublicStoreBuild || route.isCustomerStore;
+  const customerStorePath = import.meta.env.MODE === "pages-supabase"
+    ? import.meta.env.BASE_URL
+    : storefrontPath(tenantSlug);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -760,7 +776,7 @@ function App() {
   };
 
   const openCustomerStore = () => {
-    window.open(storefrontPath(tenantSlug), "_blank", "noopener,noreferrer");
+    window.open(customerStorePath, "_blank", "noopener,noreferrer");
   };
 
   const placeOrder = async (details: {
@@ -843,6 +859,15 @@ function App() {
     return newOrder;
   };
 
+  if (import.meta.env.MODE === "pages-supabase" && !supabase && !isCustomerStore) {
+    return <main className="auth-page"><section className="auth-card">
+      <span className="auth-brand-mark"><Icon name="leaf" size={22} /></span>
+      <span className="eyebrow">PAINEL INDISPONÍVEL</span>
+      <h1>Login não configurado</h1>
+      <p>Configure as credenciais do Supabase para habilitar o acesso seguro ao painel.</p>
+    </section></main>;
+  }
+
   if (isCustomerStore) {
     if (storefrontStatus === "loading") {
       return <main className="shop-shell"><section className="shop-empty" role="status"><h2>Carregando a feira...</h2></section></main>;
@@ -858,7 +883,7 @@ function App() {
   }
 
   if (supabase && !session) {
-    return <AdminLogin email={loginEmail} password={loginPassword} error={authError} isSubmitting={isSigningIn} storeName={storeSettings.name} storePath={storefrontPath(tenantSlug)} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} />;
+    return <AdminLogin email={loginEmail} password={loginPassword} error={authError} isSubmitting={isSigningIn} storeName={storeSettings.name} storePath={customerStorePath} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} />;
   }
 
   if (supabase && session && adminDataStatus === "loading") {
