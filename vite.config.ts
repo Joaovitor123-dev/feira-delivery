@@ -1,0 +1,44 @@
+import { copyFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig(({ mode }) => ({
+  resolve: {
+    alias: mode.startsWith("pages")
+      ? [{
+        find: /^\.\/entry$/,
+        replacement: resolve(process.cwd(), mode === "pages-supabase" ? "src/PublicStoreApp.tsx" : "src/PublicPreviewApp.tsx"),
+      }]
+      : [],
+  },
+  plugins: [
+    react(),
+    {
+      name: "public-pages-metadata",
+      transformIndexHtml(html) {
+        if (!mode.startsWith("pages")) return html;
+        const isSupabaseBuild = mode === "pages-supabase";
+        const title = isSupabaseBuild
+          ? "Feira da Família | Frutas e verduras fresquinhas"
+          : "Feira da Família | Vitrine em breve";
+        const description = isSupabaseBuild
+          ? "Peça frutas, verduras e legumes fresquinhos da Feira da Família. Entrega em casa ou retirada na feira."
+          : "A Feira da Família está preparando sua vitrine online. Em breve você poderá conhecer nossa loja.";
+        const page = html
+          .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
+          .replace(
+            /<meta name="description"[^>]*>/,
+            `<meta name="description" content="${description}" />`,
+          );
+        return page.replace(
+          "</head>",
+          `  <link rel="canonical" href="https://joaovitor123-dev.github.io/" />\n  <meta property="og:title" content="${title}" />\n  <meta property="og:description" content="${description}" />\n  <meta property="og:url" content="https://joaovitor123-dev.github.io/" />\n  <meta property="og:type" content="website" />\n</head>`,
+        );
+      },
+      async closeBundle() {
+        if (mode.startsWith("pages")) await copyFile("dist/index.html", "dist/404.html");
+      },
+    },
+  ],
+}));

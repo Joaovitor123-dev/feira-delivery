@@ -128,7 +128,7 @@ function storeNameFromSlug(tenantSlug: string): string {
   return tenantSlug.split("-").map((part) => part.charAt(0).toLocaleUpperCase("pt-BR") + part.slice(1)).join(" ");
 }
 
-function isProduct(value: unknown): value is Product {
+export function isProduct(value: unknown): value is Product {
   return typeof value === "object"
     && value !== null
     && "id" in value
@@ -146,7 +146,7 @@ function isProduct(value: unknown): value is Product {
     && typeof value.unit === "string"
     && "stock" in value
     && typeof value.stock === "number"
-    && Number.isInteger(value.stock)
+    && Number.isFinite(value.stock)
     && value.stock >= 0
     && "available" in value
     && typeof value.available === "boolean"
@@ -174,7 +174,7 @@ function isOrderLine(value: unknown): value is Order["lines"][number] {
     && value.unitPrice >= 0;
 }
 
-function isOrder(value: unknown): value is Order {
+export function isOrder(value: unknown): value is Order {
   return typeof value === "object"
     && value !== null
     && "id" in value
@@ -289,7 +289,7 @@ export function localDateValue(date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-function isOffer(value: unknown): value is Offer {
+export function isOffer(value: unknown): value is Offer {
   return typeof value === "object"
     && value !== null
     && "id" in value

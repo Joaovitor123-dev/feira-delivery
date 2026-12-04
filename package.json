@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:pages": "tsc && vite build --mode pages",
+    "build:pages:supabase": "tsc && vite build --mode pages-supabase",
     "preview": "vite preview"
   },
   "dependencies": {

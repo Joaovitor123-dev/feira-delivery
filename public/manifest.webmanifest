@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Feira Delivery — Painel do lojista",
-  "short_name": "Feira Delivery",
-  "description": "Gerencie sua loja e seus pedidos.",
+  "name": "Feira da Família",
+  "short_name": "Feira Família",
+  "description": "Peça frutas, verduras e legumes fresquinhos da Feira da Família.",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",

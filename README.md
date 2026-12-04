@@ -20,25 +20,37 @@ Em desenvolvimento, a vitrine pública fica em `http://localhost:5173/feira-da-f
 
 Na área **Minha loja**, o responsável define o valor da entrega ou marca **Entrega grátis**. Na sacola, o cliente escolhe entre receber em casa ou retirar no local; a taxa e o total são atualizados antes de ir aos dados do pedido.
 
-Pedidos de entrega avançam por **Recebido → Em preparo → Saiu para entrega → Concluído**; retiradas passam por **Recebido → Em preparo → Pronto para retirada → Concluído**. A visão geral considera apenas pedidos criados no dia, enquanto relatórios e produtos mais vendidos usam o histórico completo.
+Pedidos de entrega avançam por **Recebido → Em preparo → Saiu para entrega → Concluído**; retiradas passam por **Recebido → Em preparo → Pronto para retirada → Concluído**. Na página **Pedidos**, é possível excluir todos os pedidos concluídos após uma confirmação; os pedidos e itens associados são removidos permanentemente e deixam de compor os relatórios. A visão geral considera apenas pedidos criados no dia, enquanto relatórios e produtos mais vendidos usam o histórico completo.
 
-Em **Ofertas**, crie descontos de 1% a 90% para produtos disponíveis, edite o percentual, pause/ative ou remova a promoção. O preço promocional aparece na vitrine e na sacola, e o pedido registra o preço aplicado. As ofertas são salvas separadamente para cada loja neste dispositivo.
+Em **Ofertas**, crie descontos de 1% a 90% para produtos disponíveis, edite o percentual, pause/ative ou remova a promoção. O preço promocional aparece na vitrine e na sacola, e o pedido registra o preço aplicado. Com o Supabase configurado, as ofertas são compartilhadas pela loja; sem ele, ficam neste dispositivo.
 
 Em **Minha loja**, use **Configurar/Editar** no item de horário de funcionamento para salvar o texto exibido na vitrine pública. Em **Mais → Configurações**, cadastre a chave Pix da loja; ela aparece aos clientes quando escolhem Pix e pode ser copiada no checkout. O comprovante anexado aparece nos pedidos recentes da **Visão geral** e na página **Pedidos**. Em **Mais → Financeiro**, registre despesas por valor, categoria e data; o faturamento soma os pedidos registrados e o lucro é estimado subtraindo as despesas. Os relatórios mostram vendas, ticket médio, status e produtos vendidos; as configurações permitem editar nome, descrição, WhatsApp, chave Pix e horário da loja.
 
-Os dados locais são separados por identificador da loja: a Feira da Família usa `feira-da-familia`; outras vitrines podem ser abertas por `/<identificador>` e seus painéis de prévia por `/painel/<identificador>`. Os dados antigos da Feira da Família são migrados para o espaço dela sem apagar as chaves originais.
+No modo de prévia, os dados locais são separados por identificador da loja: a Feira da Família usa `feira-da-familia`; outras vitrines podem ser abertas por `/<identificador>` e seus painéis de prévia por `/painel/<identificador>`. Os dados antigos da Feira da Família são migrados para o espaço dela sem apagar as chaves originais.
 
 ## Configurar o login privado
 
 1. Crie um projeto no Supabase e habilite o provedor **Email** em Authentication.
-2. Desative o cadastro público de usuários e crie o usuário do responsável em **Authentication → Users**.
-3. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com os valores do projeto.
-4. Reinicie o servidor (`npm run dev`). Com o Supabase configurado, o painel exigirá login com a conta criada.
+2. Desative o cadastro público e crie a conta do responsável em **Authentication → Users**.
+3. Configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em `.env.local` para desenvolvimento e em `.env.pages-supabase.local` para o build público. Use a URL do projeto e a chave **publishable** (ou anon) do Supabase. Ambos os arquivos locais são ignorados pelo Git.
+4. No SQL Editor, execute as migrations em ordem: `supabase/migrations/20261204112000_public_storefront.sql` e `supabase/migrations/20261204145500_admin_expenses.sql`.
+5. Vincule a conta criada à loja Feira da Família atualizando `public.stores.owner_id` com o ID da conta em `auth.users`. A conta só poderá abrir o painel depois desse vínculo.
+6. Reinicie o servidor (`npm run dev`). O painel exige login e carrega produtos, ofertas, pedidos, despesas e configurações do Supabase.
 
 Use somente a chave pública/anon no frontend. Nunca coloque a chave `service_role` no aplicativo. Não configure o Supabase até estar pronto para ativar a proteção: o modo de prévia deixa o painel aberto.
 
+## Lançar primeiro a página pública
+
+O primeiro build público (`npm run build:pages`) gera uma página de apresentação da Feira da Família sem painel administrativo, login ou dependência do Supabase. Como o catálogo real ainda não foi conectado, essa página informa que a vitrine está em preparação e não aceita pedidos.
+
+## Publicar a vitrine conectada
+
+Depois de executar as migrations, vincular a conta responsável e cadastrar os dados reais da loja e do catálogo, use `npm run build:pages:supabase` para gerar a vitrine com catálogo remoto e envio de pedidos validado pelo banco. O build requer as variáveis em `.env.pages-supabase.local`.
+
+Os dois builds públicos abrem somente a vitrine da Feira da Família na raiz e incluem metadados de busca e fallback do GitHub Pages. O painel administrativo não é incluído no build público; para testar o painel, execute `npm run dev`.
+
 ## Limitações desta versão
 
-O catálogo, as ofertas, as despesas, as configurações, a taxa de entrega, os pedidos e os comprovantes Pix ainda são salvos no armazenamento local do navegador. Portanto, os dados não são compartilhados entre dispositivos e pedidos/comprovantes enviados por clientes em outros aparelhos não aparecem no painel. Os comprovantes são imagens compactadas e ficam anexados ao pedido no dispositivo; uma operação multi-loja real exige backend com associação de cada registro à loja e políticas RLS. O lucro exibido é estimado com base nos pedidos e despesas lançados; o pagamento é combinado com a loja e o app não processa cobranças.
+O build inicial é uma página de apresentação; não recebe pedidos nem mostra catálogo. Com Supabase, catálogo, ofertas, pedidos, despesas e configurações são sincronizados; sem as variáveis, o painel local continua em modo de prévia e salva dados apenas no navegador. O site não processa cobranças.
 
 Em um endereço HTTPS (ou `localhost` durante o desenvolvimento), abra o app no navegador do celular e use a opção **Adicionar à tela inicial** para instalá-lo.

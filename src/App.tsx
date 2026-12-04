@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
+import { createPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
+import { CustomerStore } from "./CustomerStore";
 import {
   currentProductPrice,
   DELIVERY_FEE_STORAGE_KEY,
@@ -47,6 +49,10 @@ type DashboardPeriod = typeof dashboardPeriodOptions[number]["value"];
 
 function isDashboardPeriod(value: string): value is DashboardPeriod {
   return dashboardPeriodOptions.some((option) => option.value === value);
+}
+
+function loadAdminStore() {
+  return import("./lib/adminStore");
 }
 
 function orderMatchesDashboardPeriod(order: Order, period: DashboardPeriod, now: Date): boolean {
@@ -128,10 +134,18 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 function App() {
-  const { tenantSlug, isCustomerStore } = readAppRoute();
+  const route = readAppRoute();
+  const tenantSlug = route.tenantSlug;
+  const isPublicStoreBuild = import.meta.env.MODE === "pages-supabase"
+    || import.meta.env.VITE_PUBLIC_STOREFRONT_ONLY === "true";
+  const isCustomerStore = isPublicStoreBuild || route.isCustomerStore;
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [adminStoreId, setAdminStoreId] = useState<string | null>(null);
+  const [adminDataStatus, setAdminDataStatus] = useState<"idle" | "loading" | "ready" | "error">(supabase ? "loading" : "ready");
+  const [adminDataError, setAdminDataError] = useState("");
+  const [adminDataReloadKey, setAdminDataReloadKey] = useState(0);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -154,6 +168,40 @@ function App() {
   const [productStock, setProductStock] = useState("0");
   const [productImage, setProductImage] = useState("");
   const [toast, setToast] = useState("");
+  const [storefrontStatus, setStorefrontStatus] = useState<"loading" | "ready" | "error">(isPublicStoreBuild ? "loading" : "ready");
+  const [storefrontError, setStorefrontError] = useState("");
+
+  useEffect(() => {
+    if (!isCustomerStore || !supabase) {
+      if (isPublicStoreBuild) {
+        setStorefrontStatus("error");
+        setStorefrontError("A vitrine ainda não está configurada para acessar o catálogo.");
+      }
+      return;
+    }
+
+    let active = true;
+    setStorefrontStatus("loading");
+    setStorefrontError("");
+    void fetchPublicStorefront(tenantSlug).then((storefront) => {
+      if (!active) return;
+      setProducts(storefront.products);
+      setOffers(storefront.offers);
+      setStoreSettings(storefront.settings);
+      setDeliveryFee(storefront.deliveryFee);
+      setFreeDelivery(storefront.freeDelivery);
+      setStorefrontStatus("ready");
+    }).catch((error: unknown) => {
+      if (!active) return;
+      console.error("Não foi possível carregar a vitrine pública.", error);
+      setStorefrontError("Não foi possível carregar a loja agora. Tente novamente mais tarde.");
+      setStorefrontStatus("error");
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [isCustomerStore, isPublicStoreBuild, tenantSlug]);
 
   useEffect(() => {
     if (isCustomerStore || !supabase) return;
@@ -182,6 +230,39 @@ function App() {
       subscription.unsubscribe();
     };
   }, [isCustomerStore]);
+
+  useEffect(() => {
+    if (isCustomerStore || !supabase || !session) {
+      setAdminStoreId(null);
+      setAdminDataStatus("idle");
+      return;
+    }
+
+    let active = true;
+    setAdminDataStatus("loading");
+    setAdminDataError("");
+    void loadAdminStore().then(({ fetchAdminStoreData }) => fetchAdminStoreData(tenantSlug)).then((data) => {
+      if (!active) return;
+      setAdminStoreId(data.storeId);
+      setProducts(data.products);
+      setOffers(data.offers);
+      setOrders(data.orders);
+      setExpenses(data.expenses);
+      setStoreSettings(data.settings);
+      setDeliveryFee(data.deliveryFee);
+      setFreeDelivery(data.freeDelivery);
+      setAdminDataStatus("ready");
+    }).catch((error: unknown) => {
+      if (!active) return;
+      console.error("Não foi possível carregar os dados da loja no Supabase.", error);
+      setAdminDataError(error instanceof Error ? error.message : "Não foi possível carregar os dados da loja.");
+      setAdminDataStatus("error");
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [adminDataReloadKey, isCustomerStore, session, tenantSlug]);
 
   const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -219,67 +300,85 @@ function App() {
   };
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(PRODUCTS_STORAGE_KEY, tenantSlug), JSON.stringify(products));
     } catch (error) {
       console.error("Não foi possível salvar o catálogo local.", error);
       setToast("Não foi possível salvar. Remova a foto ou escolha uma imagem menor.");
     }
-  }, [products, tenantSlug]);
+  }, [isCustomerStore, products, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(ORDERS_STORAGE_KEY, tenantSlug), JSON.stringify(orders));
     } catch (error) {
       console.error("Não foi possível salvar os pedidos locais.", error);
       setToast("Não foi possível salvar o pedido neste dispositivo.");
     }
-  }, [orders, tenantSlug]);
+  }, [isCustomerStore, orders, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(EXPENSES_STORAGE_KEY, tenantSlug), JSON.stringify(expenses));
     } catch (error) {
       console.error("Não foi possível salvar as despesas locais.", error);
       setToast("Não foi possível salvar as despesas neste dispositivo.");
     }
-  }, [expenses, tenantSlug]);
+  }, [expenses, isCustomerStore, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(OFFERS_STORAGE_KEY, tenantSlug), JSON.stringify(offers));
     } catch (error) {
       console.error("Não foi possível salvar as ofertas locais.", error);
       setToast("Não foi possível salvar as ofertas neste dispositivo.");
     }
-  }, [offers, tenantSlug]);
+  }, [isCustomerStore, offers, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(DELIVERY_FEE_STORAGE_KEY, tenantSlug), String(deliveryFee));
     } catch (error) {
       console.error("Não foi possível salvar a taxa de entrega local.", error);
       setToast("Não foi possível salvar a taxa de entrega.");
     }
-  }, [deliveryFee, tenantSlug]);
+  }, [deliveryFee, isCustomerStore, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(FREE_DELIVERY_STORAGE_KEY, tenantSlug), String(freeDelivery));
     } catch (error) {
       console.error("Não foi possível salvar a opção de entrega grátis.", error);
       setToast("Não foi possível salvar a opção de entrega.");
     }
-  }, [freeDelivery, tenantSlug]);
+  }, [freeDelivery, isCustomerStore, tenantSlug]);
 
   useEffect(() => {
+    if (supabase) return;
     try {
       localStorage.setItem(tenantStorageKey(STORE_SETTINGS_STORAGE_KEY, tenantSlug), JSON.stringify(storeSettings));
     } catch (error) {
       console.error("Não foi possível salvar as configurações locais da loja.", error);
       setToast("Não foi possível salvar as configurações.");
     }
-  }, [storeSettings, tenantSlug]);
+  }, [isCustomerStore, storeSettings, tenantSlug]);
+
+  useEffect(() => {
+    if (!supabase || adminDataStatus !== "ready" || !adminStoreId) return;
+    const timer = window.setTimeout(() => {
+      void loadAdminStore().then(({ saveDeliverySettings }) => saveDeliverySettings(adminStoreId, { deliveryFee, freeDelivery })).catch((error: unknown) => {
+        console.error("Não foi possível salvar as configurações de entrega.", error);
+        setToast("Não foi possível salvar as configurações de entrega.");
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [adminDataStatus, adminStoreId, deliveryFee, freeDelivery]);
 
   useEffect(() => {
     const handlePopState = () => window.location.reload();
@@ -305,19 +404,49 @@ function App() {
   };
 
   const saveStoreSettings = (nextSettings: StoreSettings) => {
-    setStoreSettings({
+    const normalizedSettings = {
       name: nextSettings.name.trim(),
       description: nextSettings.description.trim(),
       whatsapp: nextSettings.whatsapp.trim(),
       pixKey: nextSettings.pixKey.trim(),
       openingHours: nextSettings.openingHours.trim(),
-    });
+    };
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      void loadAdminStore().then(({ saveStoreSettings }) => saveStoreSettings(adminStoreId, normalizedSettings)).then(() => {
+        setStoreSettings(normalizedSettings);
+        setToast("Configurações salvas.");
+      }).catch((error: unknown) => {
+        console.error("Não foi possível salvar as configurações da loja.", error);
+        setToast("Não foi possível salvar as configurações.");
+      });
+      return;
+    }
+    setStoreSettings(normalizedSettings);
     setToast("Configurações salvas neste dispositivo.");
   };
 
-  const toggleProduct = (id: number) => {
+  const toggleProduct = async (id: number) => {
     const target = products.find((product) => product.id === id);
     if (!target || target.stock === 0) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { saveProduct } = await loadAdminStore();
+        const saved = await saveProduct(adminStoreId, { ...target, available: !target.available }, target.id);
+        setProducts((current) => current.map((product) => product.id === saved.id ? saved : product));
+      } catch (error) {
+        console.error("Não foi possível atualizar a disponibilidade do produto.", error);
+        setToast("Não foi possível atualizar o produto.");
+      }
+      return;
+    }
     setProducts((current) => current.map((product) => product.id === id ? { ...product, available: !product.available } : product));
   };
 
@@ -353,7 +482,16 @@ function App() {
     }
   };
 
-  const addProduct = (event: React.FormEvent<HTMLFormElement>) => {
+  const persistProduct = async (details: Omit<Product, "id">, productId?: number): Promise<Product> => {
+    if (supabase) {
+      if (!adminStoreId) throw new Error("A loja ainda não foi carregada.");
+      const { saveProduct } = await loadAdminStore();
+      return saveProduct(adminStoreId, details, productId);
+    }
+    return { ...details, id: productId ?? Date.now() };
+  };
+
+  const addProduct = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const price = Number(productPrice.replace(",", "."));
     const stock = Number(productStock);
@@ -361,37 +499,75 @@ function App() {
       setToast("Informe nome, preço e estoque válidos.");
       return;
     }
-    if (editingProduct) {
-      setProducts((current) => current.map((product) => product.id === editingProduct.id
-        ? { ...product, name: productName.trim(), category: productCategory, price, unit: productUnit, stock, image: productImage || undefined, available: stock === 0 ? false : product.available }
-        : product));
-      setShowProductForm(false);
-      setEditingProduct(null);
-      setToast("Produto atualizado neste dispositivo.");
-      return;
-    }
-    const product: Product = {
-      id: Date.now(),
+    const details = {
       name: productName.trim(),
       category: productCategory,
       price,
       unit: productUnit,
       stock,
-      available: stock > 0,
-      emoji: "🥕",
-      color: "orange",
+      available: stock > 0 && (editingProduct?.available ?? true),
+      emoji: editingProduct?.emoji ?? "🥕",
+      color: editingProduct?.color ?? "orange",
       image: productImage || undefined,
     };
+    if (editingProduct) {
+      try {
+        const updated = await persistProduct(details, editingProduct.id);
+        setProducts((current) => current.map((product) => product.id === updated.id ? updated : product));
+      } catch (error) {
+        console.error("Não foi possível atualizar o produto.", error);
+        setToast("Não foi possível atualizar o produto.");
+        return;
+      }
+      setShowProductForm(false);
+      setEditingProduct(null);
+      setToast(supabase ? "Produto atualizado." : "Produto atualizado neste dispositivo.");
+      return;
+    }
+    let product: Product;
+    try {
+      product = await persistProduct(details);
+    } catch (error) {
+      console.error("Não foi possível cadastrar o produto.", error);
+      setToast("Não foi possível cadastrar o produto.");
+      return;
+    }
     setProducts((current) => [product, ...current]);
     setProductName("");
     setProductPrice("");
     setProductStock("0");
     setProductImage("");
     setShowProductForm(false);
-    setToast("Produto adicionado neste dispositivo.");
+    setToast(supabase ? "Produto adicionado." : "Produto adicionado neste dispositivo.");
   };
 
-  const duplicateProduct = (product: Product) => {
+  const duplicateProduct = async (product: Product) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { saveProduct } = await loadAdminStore();
+        const copy = await saveProduct(adminStoreId, {
+          name: `${product.name} (cópia)`,
+          category: product.category,
+          price: product.price,
+          unit: product.unit,
+          stock: 0,
+          available: false,
+          emoji: product.emoji,
+          color: product.color,
+          image: product.image,
+        });
+        setProducts((current) => [copy, ...current]);
+        setToast("Cópia criada sem estoque; atualize antes de disponibilizar.");
+      } catch (error) {
+        console.error("Não foi possível duplicar o produto.", error);
+        setToast("Não foi possível duplicar o produto.");
+      }
+      return;
+    }
     setProducts((current) => [{
       ...product,
       id: Date.now(),
@@ -402,60 +578,192 @@ function App() {
     setToast("Cópia criada sem estoque; atualize antes de disponibilizar.");
   };
 
-  const deleteProduct = (product: Product) => {
+  const deleteProduct = async (product: Product) => {
     if (!window.confirm(`Excluir "${product.name}" deste dispositivo?`)) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { deleteProduct } = await loadAdminStore();
+        await deleteProduct(adminStoreId, product.id);
+      } catch (error) {
+        console.error("Não foi possível excluir o produto.", error);
+        setToast("Não foi possível excluir o produto.");
+        return;
+      }
+    }
     setProducts((current) => current.filter((item) => item.id !== product.id));
     setOffers((current) => current.filter((offer) => offer.productId !== product.id));
     setToast("Produto excluído deste dispositivo.");
   };
 
-  const saveOffer = (offer: Offer) => {
+  const saveOffer = async (offer: Offer) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { saveOffer } = await loadAdminStore();
+        offer = await saveOffer(adminStoreId, offer);
+      } catch (error) {
+        console.error("Não foi possível salvar a oferta.", error);
+        setToast("Não foi possível salvar a oferta.");
+        return;
+      }
+    }
     setOffers((current) => {
       const exists = current.some((item) => item.id === offer.id);
       return exists
         ? current.map((item) => item.id === offer.id ? offer : item)
         : [offer, ...current];
     });
-    setToast("Oferta salva neste dispositivo.");
+    setToast(supabase ? "Oferta salva." : "Oferta salva neste dispositivo.");
   };
 
-  const toggleOffer = (offerId: string) => {
-    setOffers((current) => current.map((offer) => offer.id === offerId ? { ...offer, active: !offer.active } : offer));
+  const toggleOffer = async (offerId: string) => {
+    const currentOffer = offers.find((offer) => offer.id === offerId);
+    if (!currentOffer) return;
+    const nextOffer = { ...currentOffer, active: !currentOffer.active };
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { saveOffer } = await loadAdminStore();
+        await saveOffer(adminStoreId, nextOffer);
+      } catch (error) {
+        console.error("Não foi possível atualizar a oferta.", error);
+        setToast("Não foi possível atualizar a oferta.");
+        return;
+      }
+    }
+    setOffers((current) => current.map((offer) => offer.id === offerId ? nextOffer : offer));
   };
 
-  const deleteOffer = (offerId: string) => {
+  const deleteOffer = async (offerId: string) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { deleteOffer } = await loadAdminStore();
+        await deleteOffer(adminStoreId, offerId);
+      } catch (error) {
+        console.error("Não foi possível excluir a oferta.", error);
+        setToast("Não foi possível excluir a oferta.");
+        return;
+      }
+    }
     setOffers((current) => current.filter((offer) => offer.id !== offerId));
     setToast("Oferta removida.");
   };
 
-  const addExpense = (details: Omit<Expense, "id">) => {
-    setExpenses((current) => [{ ...details, id: crypto.randomUUID() }, ...current]);
+  const addExpense = async (details: Omit<Expense, "id">) => {
+    let expense: Expense;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { createExpense } = await loadAdminStore();
+        expense = await createExpense(adminStoreId, details);
+      } catch (error) {
+        console.error("Não foi possível registrar a despesa.", error);
+        setToast("Não foi possível registrar a despesa.");
+        return;
+      }
+    } else {
+      expense = { ...details, id: crypto.randomUUID() };
+    }
+    setExpenses((current) => [expense, ...current]);
     setToast("Despesa registrada.");
   };
 
-  const deleteExpense = (expenseId: string) => {
+  const deleteExpense = async (expenseId: string) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { removeExpense } = await loadAdminStore();
+        await removeExpense(adminStoreId, expenseId);
+      } catch (error) {
+        console.error("Não foi possível excluir a despesa.", error);
+        setToast("Não foi possível excluir a despesa.");
+        return;
+      }
+    }
     setExpenses((current) => current.filter((expense) => expense.id !== expenseId));
     setToast("Despesa removida.");
   };
 
-  const advanceOrder = (orderId: string) => {
-    setOrders((current) => current.map((order) => {
-      if (order.id !== orderId) return order;
-      const next: Order["status"] = order.status === "Recebido"
-        ? "Em preparo"
-        : order.status === "Em preparo"
-          ? order.fulfillment === "Retirada" ? "Pronto para retirada" : "Saiu para entrega"
-          : "Concluído";
-      return { ...order, status: next };
-    }));
+  const advanceOrder = async (orderId: string) => {
+    const currentOrder = orders.find((order) => order.id === orderId);
+    if (!currentOrder) return;
+    const next: Order["status"] = currentOrder.status === "Recebido"
+      ? "Em preparo"
+      : currentOrder.status === "Em preparo"
+        ? currentOrder.fulfillment === "Retirada" ? "Pronto para retirada" : "Saiu para entrega"
+        : "Concluído";
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { updateOrderStatus } = await loadAdminStore();
+        await updateOrderStatus(adminStoreId, orderId, next);
+      } catch (error) {
+        console.error("Não foi possível atualizar o status do pedido.", error);
+        setToast("Não foi possível atualizar o status do pedido.");
+        return;
+      }
+    }
+    setOrders((current) => current.map((order) => order.id === orderId ? { ...order, status: next } : order));
     setToast("Status do pedido atualizado.");
+  };
+
+  const removeCompletedOrders = async () => {
+    const completedCount = orders.filter((order) => order.status === "Concluído").length;
+    if (completedCount === 0) return;
+    const completedLabel = `${completedCount} pedido${completedCount === 1 ? "" : "s"} finalizado${completedCount === 1 ? "" : "s"}`;
+    if (!window.confirm(`Apagar ${completedLabel}? Os pedidos e os itens associados serão removidos permanentemente e deixarão de aparecer nos relatórios.`)) return;
+
+    let deletedCount = completedCount;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { deleteCompletedOrders } = await loadAdminStore();
+        deletedCount = await deleteCompletedOrders(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível excluir os pedidos finalizados.", error);
+        setToast("Não foi possível excluir os pedidos finalizados.");
+        return;
+      }
+    }
+
+    setOrders((current) => current.filter((order) => order.status !== "Concluído"));
+    const deletedLabel = `${deletedCount} pedido${deletedCount === 1 ? "" : "s"} finalizado${deletedCount === 1 ? "" : "s"}`;
+    setToast(deletedCount === 0
+      ? "Nenhum pedido finalizado foi encontrado."
+      : `${deletedLabel} excluído${deletedCount === 1 ? "" : "s"}.`);
   };
 
   const openCustomerStore = () => {
     window.open(storefrontPath(tenantSlug), "_blank", "noopener,noreferrer");
   };
 
-  const placeOrder = (details: {
+  const placeOrder = async (details: {
     customer: string;
     phone: string;
     fulfillment: "Entrega" | "Retirada";
@@ -464,7 +772,29 @@ function App() {
     receiptData?: string;
     receiptName?: string;
     lines: { productId: number; quantity: number }[];
-  }) => {
+  }): Promise<Order | null> => {
+    if (isCustomerStore && supabase) {
+      try {
+        const order = await createPublicOrder(tenantSlug, details);
+        setProducts((current) => current.map((product) => {
+          const orderedLine = details.lines.find((line) => line.productId === product.id);
+          if (!orderedLine) return product;
+          const remainingStock = Math.max(0, product.stock - orderedLine.quantity);
+          return { ...product, stock: remainingStock, available: remainingStock > 0 && product.available };
+        }));
+        void fetchPublicStorefront(tenantSlug).then((storefront) => {
+          setProducts(storefront.products);
+          setOffers(storefront.offers);
+        }).catch((error: unknown) => {
+          console.error("Não foi possível atualizar o catálogo após o pedido.", error);
+        });
+        return order;
+      } catch (error) {
+        console.error("Não foi possível enviar o pedido à loja.", error);
+        throw error;
+      }
+    }
+
     const checkedLines = details.lines.map((line) => {
       const product = products.find((item) => item.id === line.productId);
       if (!product || !product.available || line.quantity <= 0 || line.quantity > product.stock) return null;
@@ -514,6 +844,12 @@ function App() {
   };
 
   if (isCustomerStore) {
+    if (storefrontStatus === "loading") {
+      return <main className="shop-shell"><section className="shop-empty" role="status"><h2>Carregando a feira...</h2></section></main>;
+    }
+    if (storefrontStatus === "error") {
+      return <main className="shop-shell"><section className="shop-empty" role="alert"><h2>Vitrine indisponível</h2><p>{storefrontError}</p></section></main>;
+    }
     return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} onPlaceOrder={placeOrder} />;
   }
 
@@ -523,6 +859,22 @@ function App() {
 
   if (supabase && !session) {
     return <AdminLogin email={loginEmail} password={loginPassword} error={authError} isSubmitting={isSigningIn} storeName={storeSettings.name} storePath={storefrontPath(tenantSlug)} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} />;
+  }
+
+  if (supabase && session && adminDataStatus === "loading") {
+    return <div className="auth-page"><div className="auth-card auth-loading" role="status"><span className="auth-brand-mark"><Icon name="leaf" size={22} /></span><strong>Carregando os dados da loja...</strong></div></div>;
+  }
+
+  if (supabase && session && adminDataStatus === "error") {
+    return <main className="auth-page"><section className="auth-card">
+      <span className="auth-brand-mark"><Icon name="leaf" size={22} /></span>
+      <span className="eyebrow">CONFIGURAÇÃO DA LOJA</span>
+      <h1>Não foi possível abrir o painel</h1>
+      <p>Confira se as migrations foram aplicadas e se a conta está vinculada à Feira da Família como responsável.</p>
+      <p className="auth-error" role="alert">{adminDataError}</p>
+      <button className="button-primary auth-submit" onClick={() => setAdminDataReloadKey((current) => current + 1)}>Tentar novamente</button>
+      <button className="button-secondary auth-submit" onClick={() => { void signOut(); }}>Sair</button>
+    </section></main>;
   }
 
   const accountEmail = session?.user.email ?? (supabase ? "Responsável" : "Prévia local");
@@ -577,14 +929,14 @@ function App() {
         <div className="page-content">
           {!supabase && <div className="preview-mode-notice" role="status"><strong>Modo de prévia:</strong> painel sem login, disponível para você testar. A proteção será ativada quando configurar o Supabase.</div>}
           {page === "Início" && <Dashboard products={products} orders={orders} onNavigate={navigate} onAdvance={advanceOrder} />}
-          {page === "Produtos" && <ProductsPage products={filteredProducts} allProducts={products} category={category} query={query} setCategory={setCategory} setQuery={setQuery} onToggle={toggleProduct} onAdd={openNewProduct} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} />}
-          {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} />}
+          {page === "Produtos" && <ProductsPage products={filteredProducts} allProducts={products} category={category} query={query} setCategory={setCategory} setQuery={setQuery} onToggle={toggleProduct} onAdd={openNewProduct} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} isRemote={!!supabase} />}
+          {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} onDeleteCompleted={removeCompletedOrders} isRemote={!!supabase} />}
           {page === "Ofertas" && <OffersPage products={products} offers={offers} onSave={saveOffer} onToggle={toggleOffer} onDelete={deleteOffer} onNavigate={navigate} onToast={setToast} />}
           {page === "Minha loja" && <StorePage deliveryFee={deliveryFee} freeDelivery={freeDelivery} settings={storeSettings} tenantSlug={tenantSlug} onDeliveryFeeChange={setDeliveryFee} onFreeDeliveryChange={setFreeDelivery} onOpenStore={openCustomerStore} onSaveSettings={saveStoreSettings} onToast={setToast} />}
           {page === "Mais" && <MorePage onNavigate={navigate} onToast={setToast} />}
-          {page === "Relatórios" && <ReportsPage orders={orders} />}
-          {page === "Financeiro" && <FinancePage orders={orders} expenses={expenses} onAddExpense={addExpense} onDeleteExpense={deleteExpense} onToast={setToast} />}
-          {page === "Configurações" && <SettingsPage settings={storeSettings} onSave={saveStoreSettings} />}
+          {page === "Relatórios" && <ReportsPage orders={orders} isRemote={!!supabase} />}
+          {page === "Financeiro" && <FinancePage orders={orders} expenses={expenses} onAddExpense={addExpense} onDeleteExpense={deleteExpense} onToast={setToast} isRemote={!!supabase} />}
+          {page === "Configurações" && <SettingsPage settings={storeSettings} onSave={saveStoreSettings} isRemote={!!supabase} />}
         </div>
       </main>
 
@@ -598,7 +950,7 @@ function App() {
           <div className="photo-field"><span className="photo-label">Foto do produto</span><div className="photo-picker-row">{productImage ? <img className="photo-preview" src={productImage} alt="Prévia da foto do produto" /> : <span className="photo-placeholder">🖼️</span>}<div className="photo-picker-copy"><strong>{productImage ? "Foto selecionada" : "Escolha uma foto da galeria"}</strong><small>JPG, PNG ou outro formato de imagem</small><label className="photo-picker-button">{productImage ? "Trocar foto" : "Selecionar foto"}<input type="file" accept="image/*" onChange={(event) => { void chooseProductImage(event.target.files?.[0]); event.target.value = ""; }} /></label></div>{productImage && <button className="remove-photo" type="button" onClick={() => setProductImage("")}>Remover</button>}</div></div>
           <label>Nome do produto<input autoFocus value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Ex.: Maçã fuji" /></label>
           <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step="1" value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
-          <p className="form-note">O produto será salvo apenas neste dispositivo nesta versão inicial.</p>
+          <p className="form-note">{supabase ? "O produto será salvo no banco de dados da loja." : "O produto será salvo apenas neste dispositivo nesta versão inicial."}</p>
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowProductForm(false)}>Cancelar</button><button type="submit" className="button-primary">{editingProduct ? "Salvar alterações" : "Adicionar produto"}</button></div>
         </form>
       </div>}
@@ -713,19 +1065,56 @@ function ReceiptModal({ order, onClose }: { order: Order; onClose: () => void })
   </div>;
 }
 
-function ProductsPage({ products, allProducts, category, query, setCategory, setQuery, onToggle, onAdd, onEdit, onDuplicate, onDelete }: { products: Product[]; allProducts: Product[]; category: string; query: string; setCategory: (value: string) => void; setQuery: (value: string) => void; onToggle: (id: number) => void; onAdd: () => void; onEdit: (product: Product) => void; onDuplicate: (product: Product) => void; onDelete: (product: Product) => void }) {
+function ProductsPage({ products, allProducts, category, query, setCategory, setQuery, onToggle, onAdd, onEdit, onDuplicate, onDelete, isRemote }: { products: Product[]; allProducts: Product[]; category: string; query: string; setCategory: (value: string) => void; setQuery: (value: string) => void; onToggle: (id: number) => void; onAdd: () => void; onEdit: (product: Product) => void; onDuplicate: (product: Product) => void; onDelete: (product: Product) => void; isRemote: boolean }) {
   const categories = ["Todos", ...new Set(allProducts.map((product) => product.category))];
-  return <><section className="page-title-row"><div><span className="eyebrow">SEU CATÁLOGO</span><h1>Produtos <span className="title-count">{allProducts.length}</span></h1><p>Organize sua vitrine e mantenha tudo fresquinho.</p></div><button className="button-primary" onClick={onAdd}><Icon name="plus" size={18} /> Novo produto</button></section>{allProducts.length > 0 && <div className="product-toolbar"><label className="search-field"><Icon name="search" size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar produto..." /></label><div className="filter-chips">{categories.map((item) => <button key={item} className={category === item ? "selected" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div></div>}<section className="panel product-table">{allProducts.length > 0 && <div className="product-table-head"><span>PRODUTO</span><span>CATEGORIA</span><span>PREÇO</span><span>ESTOQUE</span><span>DISPONÍVEL</span><span /></div>}{products.length === 0 && <div className="empty-state"><span>{allProducts.length === 0 ? "🧺" : "🔎"}</span><strong>{allProducts.length === 0 ? "Sua vitrine começa por aqui" : "Nenhum produto encontrado"}</strong><p>{allProducts.length === 0 ? "Adicione seu primeiro produto e escolha uma foto da galeria." : "Tente mudar a busca ou o filtro da categoria."}</p>{allProducts.length === 0 && <button className="button-primary" onClick={onAdd}><Icon name="plus" size={16} /> Adicionar primeiro produto</button>}</div>}{products.map((product) => <div className="product-row" key={product.id}><div className="product-name-cell">{product.image ? <img className="product-thumb product-photo" src={product.image} alt="" /> : <span className={`product-thumb ${product.color}`}>{product.emoji}</span>}<strong>{product.name}</strong></div><span className="product-category">{product.category}</span><strong className="product-price">{money(product.price)} <small>/ {product.unit}</small></strong><span className={`stock-value ${product.stock <= 3 ? "low" : ""}`}>{product.stock === 0 ? "Sem estoque" : `${product.stock} ${product.unit}`}{product.stock > 0 && product.stock <= 3 && <small>Estoque baixo</small>}</span><button className={`toggle ${product.available ? "on" : ""}`} disabled={product.stock === 0} onClick={() => onToggle(product.id)} aria-label={`${product.available ? "Desativar" : product.stock === 0 ? "Sem estoque" : "Ativar"} ${product.name}`} aria-pressed={product.available}><i /></button><details className="product-actions" onClick={(event) => { if (event.target instanceof HTMLButtonElement) event.currentTarget.open = false; }}><summary aria-label={`Opções de ${product.name}`}>···</summary><div className="product-menu"><button onClick={() => onEdit(product)}>Editar</button><button onClick={() => onDuplicate(product)}>Duplicar</button><button className="danger-action" onClick={() => onDelete(product)}>Excluir</button></div></details></div>)}</section>{allProducts.length > 0 && <p className="local-data-note"><span>ⓘ</span> Alterações do catálogo ficam salvas localmente neste dispositivo.</p>}</>;
+  return <>
+    <section className="page-title-row">
+      <div><span className="eyebrow">SEU CATÁLOGO</span><h1>Produtos <span className="title-count">{allProducts.length}</span></h1><p>Organize sua vitrine e mantenha tudo fresquinho.</p></div>
+      <button className="button-primary" onClick={onAdd}><Icon name="plus" size={18} /> Novo produto</button>
+    </section>
+    {allProducts.length > 0 && <div className="product-toolbar">
+      <label className="search-field"><Icon name="search" size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar produto..." /></label>
+      <div className="filter-chips">{categories.map((item) => <button key={item} className={category === item ? "selected" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div>
+    </div>}
+    <section className="panel product-table">
+      {allProducts.length > 0 && <div className="product-table-head"><span>PRODUTO</span><span>CATEGORIA</span><span>PREÇO</span><span>ESTOQUE</span><span>DISPONÍVEL</span><span /></div>}
+      {products.length === 0 && <div className="empty-state">
+        <span>{allProducts.length === 0 ? "🧺" : "🔎"}</span>
+        <strong>{allProducts.length === 0 ? "Sua vitrine começa por aqui" : "Nenhum produto encontrado"}</strong>
+        <p>{allProducts.length === 0 ? "Adicione seu primeiro produto e escolha uma foto da galeria." : "Tente mudar a busca ou o filtro da categoria."}</p>
+        {allProducts.length === 0 && <button className="button-primary" onClick={onAdd}><Icon name="plus" size={16} /> Adicionar primeiro produto</button>}
+      </div>}
+      {products.map((product) => <div className="product-row" key={product.id}>
+        <div className="product-name-cell">{product.image ? <img className="product-thumb product-photo" src={product.image} alt="" /> : <span className={`product-thumb ${product.color}`}>{product.emoji}</span>}<strong>{product.name}</strong></div>
+        <span className="product-category">{product.category}</span>
+        <strong className="product-price">{money(product.price)} <small>/ {product.unit}</small></strong>
+        <span className={`stock-value ${product.stock <= 3 ? "low" : ""}`}>{product.stock === 0 ? "Sem estoque" : `${product.stock} ${product.unit}`}{product.stock > 0 && product.stock <= 3 && <small>Estoque baixo</small>}</span>
+        <button className={`toggle ${product.available ? "on" : ""}`} disabled={product.stock === 0} onClick={() => onToggle(product.id)} aria-label={`${product.available ? "Desativar" : product.stock === 0 ? "Sem estoque" : "Ativar"} ${product.name}`} aria-pressed={product.available}><i /></button>
+        <details className="product-actions" onClick={(event) => { if (event.target instanceof HTMLButtonElement) event.currentTarget.open = false; }}>
+          <summary aria-label={`Opções de ${product.name}`}>···</summary>
+          <div className="product-menu"><button onClick={() => onEdit(product)}>Editar</button><button onClick={() => onDuplicate(product)}>Duplicar</button><button className="danger-action" onClick={() => onDelete(product)}>Excluir</button></div>
+        </details>
+      </div>)}
+    </section>
+    {allProducts.length > 0 && <p className="local-data-note"><span>ⓘ</span> {isRemote ? "Alterações sincronizadas com o Supabase." : "Alterações do catálogo ficam salvas localmente neste dispositivo."}</p>}
+  </>;
 }
 
-function OrdersPage({ orders, onAdvance }: { orders: Order[]; onAdvance: (id: string) => void }) {
+function OrdersPage({ orders, onAdvance, onDeleteCompleted, isRemote }: { orders: Order[]; onAdvance: (id: string) => void; onDeleteCompleted: () => void; isRemote: boolean }) {
   const [filter, setFilter] = useState("Todos");
   const filters = ["Todos", "Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído"];
+  const completedCount = orders.filter((order) => order.status === "Concluído").length;
+  const completedLabel = `${completedCount} pedido${completedCount === 1 ? "" : "s"} finalizado${completedCount === 1 ? "" : "s"}`;
   const visible = filter === "Todos" ? orders : orders.filter((order) => order.status === filter);
   return <>
     <section className="page-title-row">
       <div><span className="eyebrow">ACOMPANHE CADA ETAPA</span><h1>Pedidos <span className="title-count">{orders.filter((order) => order.status !== "Concluído").length}</span></h1><p>Acompanhe e atualize cada pedido da sua loja.</p></div>
-      {orders.length > 0 && <span className="live-indicator"><i /> Atualização local</span>}
+      <div className="orders-page-actions">
+        {completedCount > 0 && <button type="button" className="button-secondary delete-completed-orders-button" onClick={onDeleteCompleted} aria-label={`Apagar ${completedLabel}`}>
+          <Icon name="trash" size={15} /> Apagar finalizados ({completedCount})
+        </button>}
+        {orders.length > 0 && <span className="live-indicator"><i /> {isRemote ? "Supabase" : "Atualização local"}</span>}
+      </div>
     </section>
     {orders.length > 0 && <div className="filter-chips order-filters">{filters.map((item) => <button key={item} className={filter === item ? "selected" : ""} onClick={() => setFilter(item)}>{item}</button>)}</div>}
     <section className="orders-page-list">
@@ -903,232 +1292,13 @@ function StorePage({ deliveryFee, freeDelivery, settings, tenantSlug, onDelivery
   </>;
 }
 
-type CartLine = { productId: number; quantity: number };
-type CheckoutDetails = {
-  customer: string;
-  phone: string;
-  fulfillment: "Entrega" | "Retirada";
-  address: string;
-  payment: string;
-  receiptData?: string;
-  receiptName?: string;
-  lines: CartLine[];
-};
-
-function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, onPlaceOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; onPlaceOrder: (details: CheckoutDetails) => Order | null }) {
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("Todos");
-  const [cart, setCart] = useState<CartLine[]>([]);
-  const [cartOpen, setCartOpen] = useState(false);
-  const [checkingOut, setCheckingOut] = useState(false);
-  const [fulfillment, setFulfillment] = useState<"Entrega" | "Retirada">("Entrega");
-  const [payment, setPayment] = useState(storeSettings.pixKey.trim() ? "Pix" : "Dinheiro na entrega/retirada");
-  const [notice, setNotice] = useState("");
-  const [pixCopyMessage, setPixCopyMessage] = useState("");
-  const [receiptData, setReceiptData] = useState("");
-  const [receiptName, setReceiptName] = useState("");
-  const [isProcessingReceipt, setIsProcessingReceipt] = useState(false);
-  const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
-
-  const availableProducts = useMemo(() => products.filter((product) => product.available && product.stock > 0), [products]);
-  const categories = ["Todos", ...new Set(availableProducts.map((product) => product.category))];
-  const visibleProducts = availableProducts.filter((product) =>
-    (category === "Todos" || product.category === category)
-    && product.name.toLocaleLowerCase("pt-BR").includes(query.toLocaleLowerCase("pt-BR")),
-  );
-  const cartItems = cart.flatMap((line) => {
-    const product = products.find((item) => item.id === line.productId);
-    return product ? [{
-      product,
-      quantity: line.quantity,
-      offer: offerForProduct(product.id, offers),
-      unitPrice: currentProductPrice(product, offers),
-    }] : [];
-  });
-  const cartCount = cartItems.length;
-  const subtotal = cartItems.reduce((total, line) => total + line.unitPrice * line.quantity, 0);
-  const deliveryCharge = fulfillment === "Entrega" && !freeDelivery ? deliveryFee : 0;
-  const total = subtotal + deliveryCharge;
-  const whatsappNumber = storeSettings.whatsapp.replace(/\D/g, "");
-  const pixKey = storeSettings.pixKey.trim();
-  const paymentMethods = [
-    ...(pixKey ? ["Pix"] : []),
-    "Dinheiro na entrega/retirada",
-    "Cartão na entrega/retirada",
-  ];
-
-  useEffect(() => {
-    if (!pixKey && payment === "Pix") setPayment("Dinheiro na entrega/retirada");
-  }, [payment, pixKey]);
-
-  const copyPixKey = async () => {
-    try {
-      await navigator.clipboard.writeText(pixKey);
-      setPixCopyMessage("Chave Pix copiada.");
-    } catch (error) {
-      console.error("Não foi possível copiar a chave Pix.", error);
-      setPixCopyMessage("Não foi possível copiar. Selecione e copie a chave manualmente.");
-    }
-  };
-
-  const chooseReceipt = async (file?: File) => {
-    setReceiptData("");
-    setReceiptName("");
-    if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      setNotice("A imagem deve ter até 15 MB.");
-      return;
-    }
-
-    setIsProcessingReceipt(true);
-    try {
-      const compressedImage = await resizeImage(file, 1600, 0.84);
-      if (compressedImage.length > 1_000_000) {
-        throw new Error("O comprovante ficou muito grande. Escolha uma imagem menor.");
-      }
-      setReceiptData(compressedImage);
-      setReceiptName(file.name);
-      setNotice("");
-    } catch (error) {
-      console.error("Não foi possível preparar o comprovante de pagamento.", error);
-      setNotice(error instanceof Error ? error.message : "Não foi possível preparar o comprovante.");
-    } finally {
-      setIsProcessingReceipt(false);
-    }
-  };
-
-  const changeQuantity = (product: Product, change: number) => {
-    const step = product.unit === "kg" ? 0.5 : 1;
-    const currentLine = cart.find((line) => line.productId === product.id);
-    const nextQuantity = (currentLine?.quantity ?? 0) + change * step;
-    if (nextQuantity > product.stock) {
-      setNotice(`Estoque disponível de ${product.name}: ${product.stock} ${product.unit}.`);
-      return;
-    }
-    setNotice("");
-    if (nextQuantity <= 0) {
-      setCart((current) => current.filter((line) => line.productId !== product.id));
-      return;
-    }
-    setCart((current) => currentLine
-      ? current.map((line) => line.productId === product.id ? { ...line, quantity: nextQuantity } : line)
-      : [...current, { productId: product.id, quantity: nextQuantity }]);
-  };
-
-  const removeFromCart = (productId: number) => {
-    setCart((current) => current.filter((line) => line.productId !== productId));
-    setNotice("");
-  };
-
-  const submitOrder = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (payment === "Pix" && !pixKey) {
-      setNotice("A chave Pix da loja não está configurada. Escolha outra forma de pagamento.");
-      setPayment(paymentMethods[0]);
-      return;
-    }
-    if (payment === "Pix" && !receiptData) {
-      setNotice("Anexe o comprovante do pagamento para continuar.");
-      return;
-    }
-    const formData = new FormData(event.currentTarget);
-    const order = onPlaceOrder({
-      customer: String(formData.get("customer") ?? ""),
-      phone: String(formData.get("phone") ?? ""),
-      fulfillment,
-      address: fulfillment === "Entrega" ? String(formData.get("address") ?? "") : "",
-      payment,
-      ...(payment === "Pix" ? { receiptData, receiptName } : {}),
-      lines: cart,
-    });
-    if (!order) {
-      setNotice("Um produto não está mais disponível na quantidade escolhida. Revise seu carrinho.");
-      return;
-    }
-    setCompletedOrder(order);
-    setCart([]);
-    setCheckingOut(false);
-    setCartOpen(false);
-    setReceiptData("");
-    setReceiptName("");
-    setNotice("");
-    window.scrollTo(0, 0);
-  };
-
-  if (completedOrder) {
-    return <main className="shop-shell shop-success-page">
-      <header className="shop-topbar"><div className="shop-brand"><span className="shop-brand-mark"><Icon name="leaf" size={22} /></span><span><strong>{storeSettings.name}</strong><small>{storeSettings.description}</small></span></div></header>
-      <section className="shop-success-card"><span className="success-check">✓</span><span className="eyebrow">PEDIDO {completedOrder.id}</span><h1>Pedido enviado à loja!</h1><p>{storeSettings.name} recebeu seu pedido para {completedOrder.fulfillment.toLocaleLowerCase("pt-BR")}.</p><div className="success-total"><span>Total do pedido</span><strong>{money(completedOrder.total)}</strong></div>{completedOrder.payment === "Pix" && pixKey && <div className="shop-pix-details"><strong>Chave Pix da loja</strong><code>{pixKey}</code><button type="button" className="shop-pix-copy-button" onClick={() => { void copyPixKey(); }}>Copiar chave Pix</button>{pixCopyMessage && <small role="status">{pixCopyMessage}</small>}</div>}{completedOrder.receiptData && <p className="shop-receipt-confirmation">Comprovante Pix anexado ao pedido: {completedOrder.receiptName}</p>}<p className="payment-disclaimer">{completedOrder.payment === "Pix" ? "Faça o pagamento pelo seu banco e combine a confirmação com a loja. Nenhuma cobrança foi processada pelo site." : `Pagamento escolhido: ${completedOrder.payment}. Nenhuma cobrança foi feita online; a loja combinará a confirmação com você.`}</p><button className="button-primary" onClick={() => setCompletedOrder(null)}>Continuar comprando</button></section>
-    </main>;
-  }
-
-  return <main className="shop-shell">
-    <header className="shop-topbar">
-      <div className="shop-brand"><span className="shop-brand-mark"><Icon name="leaf" size={22} /></span><span><strong>{storeSettings.name}</strong><small>{storeSettings.description}</small></span></div>
-      <div className="shop-top-actions"><span className="shop-open-label"><i /> {storeSettings.openingHours || "Aberta hoje"}</span><button className="shop-cart-button" onClick={() => { setCartOpen(true); setCheckingOut(false); }}><Icon name="bag" size={18} /> Sacola <b>{cartCount}</b></button></div>
-    </header>
-    <section className="shop-hero">
-      <div className="shop-hero-copy"><span className="eyebrow">DA NOSSA FEIRA PARA SUA CASA</span><h1>Fresquinho de verdade.<br /><span>Com carinho, pertinho.</span></h1><p>Escolha seus favoritos e receba em casa ou retire na feira.</p><a href="#catalogo">Ver produtos <Icon name="arrow" size={16} /></a></div>
-      <div className="shop-hero-art" aria-hidden="true"><span>🥬</span><span>🍊</span><span>🥑</span><i /></div>
-      <div className="shop-delivery-note"><span>🚲</span><div><strong>Entrega e retirada</strong><small>Entrega {freeDelivery ? "grátis" : money(deliveryFee)} · Retirada grátis</small></div></div>
-    </section>
-    <section className="shop-catalog" id="catalogo">
-      <div className="shop-section-heading"><div><span className="eyebrow">ESCOLHIDOS COM CARINHO</span><h2>Produtos fresquinhos</h2><p>O melhor da feira, esperando por você.</p></div><label className="shop-search"><Icon name="search" size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar produto" /></label></div>
-      {categories.length > 1 && <div className="shop-category-list">{categories.map((item) => <button key={item} className={category === item ? "selected" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div>}
-      {visibleProducts.length === 0 ? <div className="shop-empty"><span>🧺</span><h3>{availableProducts.length === 0 ? "Estamos preparando a banca" : "Não encontramos esse produto"}</h3><p>{availableProducts.length === 0 ? "A loja ainda não tem produtos disponíveis. Volte em breve para escolher seus favoritos." : "Tente buscar por outro nome ou escolha uma categoria diferente."}</p></div> : <div className="shop-product-grid">{visibleProducts.map((product) => {
-        const offer = offerForProduct(product.id, offers);
-        const price = currentProductPrice(product, offers);
-        return <article className="shop-product-card" key={product.id}>
-          {offer && <span className="shop-offer-badge">-{offer.discountPercent}%</span>}
-          {product.image ? <img className="shop-product-image" src={product.image} alt={product.name} /> : <div className={`shop-product-placeholder ${product.color}`}>{product.emoji}</div>}
-          <div className="shop-product-info"><span>{product.category}</span><h3>{product.name}</h3><p>{offer && <del>{money(product.price)}</del>} <strong>{money(price)}</strong> / {product.unit}</p><small>{offer ? "Oferta especial" : product.stock <= 3 ? `Só mais ${product.stock} ${product.unit}` : "Fresquinho para você"}</small><button onClick={() => changeQuantity(product, 1)}><Icon name="plus" size={16} /> Adicionar à sacola</button></div>
-        </article>;
-      })}</div>}
-    </section>
-    <footer className="shop-footer"><span>{storeSettings.name} · Fresquinho, do nosso jeito.</span>{whatsappNumber.length >= 10 && <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer">Fale conosco no WhatsApp</a>}</footer>
-    {cartCount > 0 && <button className="shop-mobile-cart" onClick={() => { setCartOpen(true); setCheckingOut(false); }}><span><Icon name="bag" size={18} /> Ver sacola ({cartCount})</span><strong>{money(subtotal)}</strong></button>}
-    {cartOpen && <div className="shop-cart-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setCartOpen(false); setCheckingOut(false); } }}>
-      <aside className="shop-cart-panel" aria-label={checkingOut ? "Finalizar pedido" : "Sua sacola"}>
-        <div className="shop-cart-heading"><div><span className="eyebrow">{checkingOut ? "QUASE LÁ" : storeSettings.name.toLocaleUpperCase("pt-BR")}</span><h2>{checkingOut ? "Finalizar pedido" : "Sua sacola"}</h2></div><button className="close-button" onClick={() => { setCartOpen(false); setCheckingOut(false); }} aria-label="Fechar sacola">×</button></div>
-        {checkingOut ? <form className="shop-checkout-form" onSubmit={submitOrder}>
-          <label>Seu nome<input name="customer" autoComplete="name" required placeholder="Nome completo" /></label>
-          <label>Telefone / WhatsApp<input name="phone" type="tel" autoComplete="tel" required placeholder="(00) 00000-0000" /></label>
-          {fulfillment === "Entrega" && <label>Endereço de entrega<textarea name="address" autoComplete="street-address" required placeholder="Rua, número, bairro e complemento" rows={3} /></label>}
-          <fieldset><legend>Forma de pagamento</legend>{paymentMethods.map((method) => <label className="shop-payment-option" key={method}><input type="radio" name="payment-choice" checked={payment === method} onChange={() => { setPayment(method); setPixCopyMessage(""); }} /><span>{method === "Pix" ? "Pix" : method}</span></label>)}</fieldset>
-          {payment === "Pix" && <div className="shop-pix-details"><strong>Chave Pix do administrador</strong><code>{pixKey}</code><button type="button" className="shop-pix-copy-button" onClick={() => { void copyPixKey(); }}>Copiar chave Pix</button>{pixCopyMessage && <small role="status">{pixCopyMessage}</small>}<small>Confira o valor do pedido antes de pagar.</small></div>}
-          {payment === "Pix" && <div className="shop-receipt-upload"><label>Comprovante do pagamento<input type="file" accept="image/*" onChange={(event) => { void chooseReceipt(event.target.files?.[0]); event.target.value = ""; }} /></label><small>Envie uma foto ou captura de tela após pagar. O arquivo fica salvo neste dispositivo nesta versão inicial.</small>{receiptData && <div className="shop-receipt-preview"><img src={receiptData} alt="Prévia do comprovante selecionado" /><span>{receiptName}</span><button type="button" onClick={() => { setReceiptData(""); setReceiptName(""); }}>Remover</button></div>}</div>}
-          <div className="shop-checkout-total"><span>Produtos</span><strong>{money(subtotal)}</strong></div><div className="shop-checkout-total"><span>{fulfillment === "Entrega" ? "Entrega" : "Retirada no local"}</span><strong>{deliveryCharge > 0 ? money(deliveryCharge) : "Grátis"}</strong></div><div className="shop-checkout-total grand-total"><span>Total</span><strong>{money(total)}</strong></div>
-          <p className="payment-disclaimer">O pedido será enviado à loja. Este site não processa pagamentos online; a confirmação será combinada com você.</p>
-          {notice && <p className="shop-notice" role="alert">{notice}</p>}
-          <button className="button-primary shop-submit-button" type="submit" disabled={isProcessingReceipt}>{isProcessingReceipt ? "Preparando comprovante..." : `Enviar pedido · ${money(total)}`}</button><button className="shop-back-button" type="button" onClick={() => setCheckingOut(false)}>Voltar à sacola</button>
-        </form> : <div className="shop-cart-content">
-          {cartItems.length === 0 ? <div className="shop-cart-empty"><span>🛍️</span><strong>Sua sacola está vazia</strong><p>Escolha alguns produtos fresquinhos para continuar.</p><button className="button-secondary" onClick={() => setCartOpen(false)}>Ver produtos</button></div> : <>
-            <div className="shop-cart-lines">{cartItems.map(({ product, quantity, unitPrice, offer }) => <div className="shop-cart-line" key={product.id}>
-              {product.image ? <img src={product.image} alt="" /> : <span className={`shop-cart-emoji ${product.color}`}>{product.emoji}</span>}
-              <div className="shop-cart-product"><strong>{product.name}</strong><small>{offer && <del>{money(product.price)}</del>} <span>{money(unitPrice)} / {product.unit}{offer ? " · oferta" : ""}</span></small><div className="shop-cart-line-actions"><div className="quantity-control"><button aria-label={`Diminuir ${product.name}`} onClick={() => changeQuantity(product, -1)}>−</button><span>{quantity.toLocaleString("pt-BR")} {product.unit}</span><button aria-label={`Aumentar ${product.name}`} onClick={() => changeQuantity(product, 1)}>+</button></div><button className="remove-cart-item" onClick={() => removeFromCart(product.id)} aria-label={`Remover ${product.name} da sacola`}><Icon name="trash" size={14} /><span>Remover</span></button></div></div>
-              <strong className="shop-line-total">{money(unitPrice * quantity)}</strong>
-            </div>)}</div>
-            <fieldset className="shop-cart-fulfillment">
-              <legend>Como prefere receber?</legend>
-              <label className="shop-radio-card"><input type="radio" name="cart-fulfillment" checked={fulfillment === "Entrega"} onChange={() => setFulfillment("Entrega")} /><span><strong>Receber em casa</strong><small>{freeDelivery ? "Entrega grátis" : `Entrega: ${money(deliveryFee)}`}</small></span></label>
-              <label className="shop-radio-card"><input type="radio" name="cart-fulfillment" checked={fulfillment === "Retirada"} onChange={() => setFulfillment("Retirada")} /><span><strong>Retirar no local</strong><small>Sem taxa de entrega</small></span></label>
-            </fieldset>
-            {notice && <p className="shop-notice" role="status">{notice}</p>}
-            <div className="shop-cart-total"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><div><span>{fulfillment === "Entrega" ? "Entrega" : "Retirada no local"}</span><strong>{deliveryCharge > 0 ? money(deliveryCharge) : "Grátis"}</strong></div><div className="grand-total"><span>Total</span><strong>{money(total)}</strong></div></div>
-            <button className="button-primary shop-submit-button" onClick={() => { setCheckingOut(true); setNotice(""); }}>Continuar para os dados do pedido <Icon name="arrow" size={16} /></button><button className="shop-back-button" onClick={() => setCartOpen(false)}>Continuar comprando</button>
-          </>}
-        </div>}
-      </aside>
-    </div>}
-  </main>;
-}
-
-function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast }: {
+function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast, isRemote }: {
   orders: Order[];
   expenses: Expense[];
   onAddExpense: (expense: Omit<Expense, "id">) => void;
   onDeleteExpense: (expenseId: string) => void;
   onToast: (message: string) => void;
+  isRemote: boolean;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [description, setDescription] = useState("");
@@ -1189,7 +1359,7 @@ function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast 
           <button className="expense-remove" aria-label={`Remover despesa ${expense.description}`} onClick={() => removeExpense(expense)}><Icon name="trash" size={16} /></button>
         </article>)}</div>}
     </section>
-    <p className="local-data-note"><span>ⓘ</span> O faturamento soma os pedidos registrados neste dispositivo. O lucro é uma estimativa: registre também compras de mercadorias e outros custos.</p>
+    <p className="local-data-note"><span>ⓘ</span> {isRemote ? "Pedidos e despesas sincronizados com o Supabase. O lucro é uma estimativa: registre também compras e outros custos." : "O faturamento soma os pedidos registrados neste dispositivo. O lucro é uma estimativa: registre também compras de mercadorias e outros custos."}</p>
     {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}>
       <form className="product-modal expense-modal" onSubmit={submitExpense}>
         <div className="modal-heading"><div><span className="eyebrow">CONTROLE FINANCEIRO</span><h2>Registrar despesa</h2></div><button type="button" className="close-button" onClick={() => setShowForm(false)} aria-label="Fechar">×</button></div>
@@ -1199,14 +1369,14 @@ function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast 
           <label>Categoria<select value={category} onChange={(event) => { if (isExpenseCategory(event.target.value)) setCategory(event.target.value); }}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
           <label className="expense-date-field">Data<input required type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
         </div>
-        <p className="form-note">A despesa será salva apenas nesta loja e neste dispositivo.</p>
+        <p className="form-note">{isRemote ? "A despesa será salva no banco de dados desta loja." : "A despesa será salva apenas nesta loja e neste dispositivo."}</p>
         <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowForm(false)}>Cancelar</button><button type="submit" className="button-primary">Salvar despesa</button></div>
       </form>
     </div>}
   </>;
 }
 
-function ReportsPage({ orders }: { orders: Order[] }) {
+function ReportsPage({ orders, isRemote }: { orders: Order[]; isRemote: boolean }) {
   const sales = orders.reduce((total, order) => total + order.total, 0);
   const itemCount = orders.reduce((total, order) => total + order.lines.reduce((items, line) => items + line.quantity, 0), 0);
   const averageTicket = orders.length ? sales / orders.length : 0;
@@ -1215,11 +1385,11 @@ function ReportsPage({ orders }: { orders: Order[] }) {
 
   return <>
     <section className="page-title-row">
-      <div><span className="eyebrow">RESULTADOS DA SUA LOJA</span><h1>Relatórios</h1><p>Resumo de todos os pedidos salvos neste dispositivo.</p></div>
+      <div><span className="eyebrow">RESULTADOS DA SUA LOJA</span><h1>Relatórios</h1><p>{isRemote ? "Resumo dos pedidos da sua loja." : "Resumo de todos os pedidos salvos neste dispositivo."}</p></div>
     </section>
     <section className="kpi-grid report-kpi-grid">
       <article className="kpi-card"><div className="kpi-top"><span>Vendas registradas</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(sales)}</strong><div className="kpi-foot"><span>Todos os pedidos</span></div></article>
-      <article className="kpi-card"><div className="kpi-top"><span>Pedidos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{orders.length}</strong><div className="kpi-foot"><span>Registrados no dispositivo</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Pedidos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{orders.length}</strong><div className="kpi-foot"><span>{isRemote ? "Pedidos da loja" : "Registrados no dispositivo"}</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Ticket médio</span><span className="kpi-icon peach"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(averageTicket)}</strong><div className="kpi-foot"><span>Vendas ÷ pedidos</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Itens vendidos</span><span className="kpi-icon blue"><Icon name="box" size={18} /></span></div><strong className="kpi-value">{itemCount.toLocaleString("pt-BR")}</strong><div className="kpi-foot"><span>Quantidade total</span></div></article>
     </section>
@@ -1236,11 +1406,11 @@ function ReportsPage({ orders }: { orders: Order[] }) {
         {rankedProducts.length === 0 ? <div className="report-empty">Os produtos vendidos aparecerão aqui quando os pedidos forem registrados.</div> : <div className="report-product-list">{rankedProducts.slice(0, 5).map((product, index) => <div className="report-product-row" key={`${product.name}-${product.unit}`}><span className="report-product-rank">{index + 1}</span><div><strong>{product.name}</strong><small>{product.quantity.toLocaleString("pt-BR")} {product.unit}</small></div><b>{money(product.revenue)}</b></div>)}</div>}
       </article>
     </section>
-    <p className="local-data-note"><span>ⓘ</span> Relatório calculado a partir dos pedidos salvos localmente; não inclui dados de outros dispositivos.</p>
+    <p className="local-data-note"><span>ⓘ</span> {isRemote ? "Relatório atualizado a partir dos pedidos no Supabase." : "Relatório calculado a partir dos pedidos salvos localmente; não inclui dados de outros dispositivos."}</p>
   </>;
 }
 
-function SettingsPage({ settings, onSave }: { settings: StoreSettings; onSave: (settings: StoreSettings) => void }) {
+function SettingsPage({ settings, onSave, isRemote }: { settings: StoreSettings; onSave: (settings: StoreSettings) => void; isRemote: boolean }) {
   const [form, setForm] = useState(settings);
 
   useEffect(() => setForm(settings), [settings]);
@@ -1265,7 +1435,7 @@ function SettingsPage({ settings, onSave }: { settings: StoreSettings; onSave: (
         <label>Chave Pix<input maxLength={120} value={form.pixKey} onChange={(event) => updateField("pixKey", event.target.value)} placeholder="CPF, e-mail, telefone ou chave aleatória" /><small>Será exibida aos clientes que escolherem Pix.</small></label>
         <label>Horário de atendimento<input maxLength={120} value={form.openingHours} onChange={(event) => updateField("openingHours", event.target.value)} placeholder="Ex.: Segunda a sábado, das 8h às 18h" /></label>
       </div>
-      <p className="settings-local-note">As configurações são salvas neste dispositivo nesta versão inicial.</p>
+      <p className="settings-local-note">{isRemote ? "As configurações são sincronizadas com o Supabase." : "As configurações são salvas neste dispositivo nesta versão inicial."}</p>
       <div className="settings-actions"><button className="button-primary" type="submit">Salvar configurações</button></div>
     </form>
   </>;

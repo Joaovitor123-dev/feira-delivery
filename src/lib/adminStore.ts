@@ -1,0 +1,334 @@
+import { supabase } from "./supabase";
+import {
+  isExpenseCategory,
+  isOffer,
+  isOrder,
+  isProduct,
+  type Expense,
+  type Offer,
+  type Order,
+  type OrderStatus,
+  type Product,
+  type StoreSettings,
+} from "./storeData";
+
+export type AdminStoreData = {
+  storeId: string;
+  products: Product[];
+  offers: Offer[];
+  orders: Order[];
+  expenses: Expense[];
+  settings: StoreSettings;
+  deliveryFee: number;
+  freeDelivery: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function requireSupabase() {
+  if (!supabase) throw new Error("A conexão com o Supabase não está configurada.");
+  return supabase;
+}
+
+function throwQueryError(action: string, error: { message: string; code?: string }): never {
+  throw new Error(`${action}: ${error.message}${error.code ? ` (${error.code})` : ""}`);
+}
+
+function parseProduct(value: unknown): Product {
+  if (!isRecord(value)) throw new Error("O banco retornou um produto inválido.");
+  const product = {
+    id: Number(value.id),
+    name: value.name,
+    category: value.category,
+    price: Number(value.price),
+    unit: value.unit,
+    stock: Number(value.stock),
+    available: value.available,
+    emoji: value.emoji,
+    color: value.color,
+    ...(typeof value.image === "string" ? { image: value.image } : {}),
+  };
+  if (!isProduct(product)) throw new Error("O banco retornou um produto inválido.");
+  return product;
+}
+
+function parseOffer(value: unknown): Offer {
+  if (!isRecord(value)) throw new Error("O banco retornou uma oferta inválida.");
+  const offer = {
+    id: value.id,
+    productId: Number(value.product_id),
+    discountPercent: Number(value.discount_percent),
+    active: value.active,
+  };
+  if (!isOffer(offer)) throw new Error("O banco retornou uma oferta inválida.");
+  return offer;
+}
+
+function parseOrder(value: unknown): Order {
+  if (!isRecord(value) || !Array.isArray(value.order_items)) {
+    throw new Error("O banco retornou um pedido inválido.");
+  }
+  const lines = value.order_items.map((line) => {
+    if (!isRecord(line)) throw new Error("O banco retornou um item de pedido inválido.");
+    return {
+      name: line.name,
+      quantity: Number(line.quantity),
+      unit: line.unit,
+      unitPrice: Number(line.unit_price),
+    };
+  });
+  const createdAt = typeof value.created_at === "string" ? value.created_at : "";
+  const createdDate = new Date(createdAt);
+  const order = {
+    id: value.display_id,
+    customer: value.customer,
+    phone: value.phone,
+    time: Number.isNaN(createdDate.getTime())
+      ? "Pedido recebido"
+      : createdDate.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+    ...(createdAt ? { createdAt } : {}),
+    items: Number(value.items),
+    subtotal: Number(value.subtotal),
+    deliveryFee: Number(value.delivery_fee),
+    total: Number(value.total),
+    status: value.status,
+    fulfillment: value.fulfillment,
+    address: value.address,
+    payment: value.payment,
+    ...(typeof value.receipt_data === "string" ? { receiptData: value.receipt_data } : {}),
+    ...(typeof value.receipt_name === "string" ? { receiptName: value.receipt_name } : {}),
+    lines,
+  };
+  if (!isOrder(order)) throw new Error("O banco retornou um pedido inválido.");
+  return order;
+}
+
+function parseExpense(value: unknown): Expense {
+  if (!isRecord(value)) throw new Error("O banco retornou uma despesa inválida.");
+  const id = value.id;
+  const description = value.description;
+  const date = value.date;
+  const category = value.category;
+  const expense = {
+    id,
+    description,
+    amount: Number(value.amount),
+    date,
+    category,
+  };
+  if (typeof id !== "string"
+    || typeof description !== "string"
+    || !description.trim()
+    || !Number.isFinite(expense.amount)
+    || expense.amount <= 0
+    || typeof date !== "string"
+    || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !isExpenseCategory(category)) {
+    throw new Error("O banco retornou uma despesa inválida.");
+  }
+  return { id, description, amount: expense.amount, date, category };
+}
+
+function parseStore(value: unknown): { id: string; settings: StoreSettings; deliveryFee: number; freeDelivery: boolean } {
+  if (!isRecord(value)
+    || typeof value.id !== "string"
+    || typeof value.name !== "string"
+    || typeof value.description !== "string"
+    || typeof value.whatsapp !== "string"
+    || typeof value.pix_key !== "string"
+    || typeof value.opening_hours !== "string"
+    || typeof value.free_delivery !== "boolean") {
+    throw new Error("A loja vinculada à conta contém dados inválidos.");
+  }
+  const deliveryFee = Number(value.delivery_fee);
+  if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
+    throw new Error("A taxa de entrega da loja é inválida.");
+  }
+  return {
+    id: value.id,
+    settings: {
+      name: value.name,
+      description: value.description,
+      whatsapp: value.whatsapp,
+      pixKey: value.pix_key,
+      openingHours: value.opening_hours,
+    },
+    deliveryFee,
+    freeDelivery: value.free_delivery,
+  };
+}
+
+export async function fetchAdminStoreData(storeSlug: string): Promise<AdminStoreData> {
+  const client = requireSupabase();
+  const { data: storeData, error: storeError } = await client
+    .from("stores")
+    .select("id, name, description, whatsapp, pix_key, opening_hours, delivery_fee, free_delivery")
+    .eq("slug", storeSlug)
+    .single();
+  if (storeError) throwQueryError("Não foi possível carregar a loja vinculada à conta", storeError);
+  const store = parseStore(storeData);
+
+  const [productsResult, offersResult, ordersResult, expensesResult] = await Promise.all([
+    client.from("products").select("*").eq("store_id", store.id).order("name"),
+    client.from("offers").select("*").eq("store_id", store.id).order("created_at", { ascending: false }),
+    client.from("orders")
+      .select("id, display_id, customer, phone, created_at, items, subtotal, delivery_fee, total, status, fulfillment, address, payment, receipt_data, receipt_name, order_items(name, quantity, unit, unit_price)")
+      .eq("store_id", store.id)
+      .order("created_at", { ascending: false }),
+    client.from("expenses").select("*").eq("store_id", store.id).order("date", { ascending: false }),
+  ]);
+  if (productsResult.error) throwQueryError("Não foi possível carregar os produtos", productsResult.error);
+  if (offersResult.error) throwQueryError("Não foi possível carregar as ofertas", offersResult.error);
+  if (ordersResult.error) throwQueryError("Não foi possível carregar os pedidos", ordersResult.error);
+  if (expensesResult.error) throwQueryError("Não foi possível carregar as despesas", expensesResult.error);
+
+  return {
+    storeId: store.id,
+    products: productsResult.data.map(parseProduct),
+    offers: offersResult.data.map(parseOffer),
+    orders: ordersResult.data.map(parseOrder),
+    expenses: expensesResult.data.map(parseExpense),
+    settings: store.settings,
+    deliveryFee: store.deliveryFee,
+    freeDelivery: store.freeDelivery,
+  };
+}
+
+export async function saveStoreSettings(
+  storeId: string,
+  settings: StoreSettings,
+): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("stores")
+    .update({
+      name: settings.name.trim(),
+      description: settings.description.trim(),
+      whatsapp: settings.whatsapp.trim(),
+      pix_key: settings.pixKey.trim(),
+      opening_hours: settings.openingHours.trim(),
+    })
+    .eq("id", storeId);
+  if (error) throwQueryError("Não foi possível salvar as configurações da loja", error);
+}
+
+export async function saveDeliverySettings(
+  storeId: string,
+  changes: { deliveryFee?: number; freeDelivery?: boolean },
+): Promise<void> {
+  const update: Record<string, number | boolean> = {};
+  if (changes.deliveryFee !== undefined) update.delivery_fee = changes.deliveryFee;
+  if (changes.freeDelivery !== undefined) update.free_delivery = changes.freeDelivery;
+  const { error } = await requireSupabase().from("stores").update(update).eq("id", storeId);
+  if (error) throwQueryError("Não foi possível salvar a forma de entrega", error);
+}
+
+export async function saveProduct(
+  storeId: string,
+  product: Omit<Product, "id">,
+  productId?: number,
+): Promise<Product> {
+  const client = requireSupabase();
+  const values = {
+    name: product.name,
+    category: product.category,
+    price: product.price,
+    unit: product.unit,
+    stock: product.stock,
+    available: product.available,
+    emoji: product.emoji,
+    color: product.color,
+    image: product.image ?? null,
+  };
+  const query = productId === undefined
+    ? client.from("products").insert({ ...values, store_id: storeId })
+    : client.from("products").update(values).eq("id", productId).eq("store_id", storeId);
+  const { data, error } = await query.select("*").single();
+  if (error) throwQueryError("Não foi possível salvar o produto", error);
+  return parseProduct(data);
+}
+
+export async function deleteProduct(storeId: string, productId: number): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("products")
+    .delete()
+    .eq("id", productId)
+    .eq("store_id", storeId);
+  if (error) throwQueryError("Não foi possível excluir o produto", error);
+}
+
+export async function saveOffer(storeId: string, offer: Offer): Promise<Offer> {
+  const { data, error } = await requireSupabase()
+    .from("offers")
+    .upsert({
+      store_id: storeId,
+      product_id: offer.productId,
+      discount_percent: offer.discountPercent,
+      active: offer.active,
+    }, { onConflict: "store_id,product_id" })
+    .select("*")
+    .single();
+  if (error) throwQueryError("Não foi possível salvar a oferta", error);
+  return parseOffer(data);
+}
+
+export async function deleteOffer(storeId: string, offerId: string): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("offers")
+    .delete()
+    .eq("store_id", storeId)
+    .eq("id", offerId);
+  if (error) throwQueryError("Não foi possível excluir a oferta", error);
+}
+
+export async function updateOrderStatus(
+  storeId: string,
+  displayId: string,
+  status: OrderStatus,
+): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("orders")
+    .update({ status })
+    .eq("store_id", storeId)
+    .eq("display_id", displayId);
+  if (error) throwQueryError("Não foi possível atualizar o pedido", error);
+}
+
+export async function deleteCompletedOrders(storeId: string): Promise<number> {
+  const { count, error } = await requireSupabase()
+    .from("orders")
+    .delete({ count: "exact" })
+    .eq("store_id", storeId)
+    .eq("status", "Concluído");
+  if (error) throwQueryError("Não foi possível excluir os pedidos finalizados", error);
+  return count ?? 0;
+}
+
+export async function createExpense(
+  storeId: string,
+  expense: Omit<Expense, "id">,
+): Promise<Expense> {
+  const { data, error } = await requireSupabase()
+    .from("expenses")
+    .insert({
+      store_id: storeId,
+      description: expense.description,
+      amount: expense.amount,
+      date: expense.date,
+      category: expense.category,
+    })
+    .select("*")
+    .single();
+  if (error) throwQueryError("Não foi possível registrar a despesa", error);
+  return parseExpense(data);
+}
+
+export async function removeExpense(storeId: string, expenseId: string): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("expenses")
+    .delete()
+    .eq("store_id", storeId)
+    .eq("id", expenseId);
+  if (error) throwQueryError("Não foi possível excluir a despesa", error);
+}
