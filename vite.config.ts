@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ mode }) => ({
+  base: mode.startsWith("pages") ? "/feira-delivery/" : "/",
   resolve: {
     alias: mode.startsWith("pages")
       ? [{
@@ -25,6 +26,7 @@ export default defineConfig(({ mode }) => ({
         const description = isSupabaseBuild
           ? "Peça frutas, verduras e legumes fresquinhos da Feira da Família. Entrega em casa ou retirada na feira."
           : "A Feira da Família está preparando sua vitrine online. Em breve você poderá conhecer nossa loja.";
+        const siteUrl = "https://joaovitor123-dev.github.io/feira-delivery/";
         const page = html
           .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
           .replace(
@@ -33,7 +35,7 @@ export default defineConfig(({ mode }) => ({
           );
         return page.replace(
           "</head>",
-          `  <link rel="canonical" href="https://joaovitor123-dev.github.io/" />\n  <meta property="og:title" content="${title}" />\n  <meta property="og:description" content="${description}" />\n  <meta property="og:url" content="https://joaovitor123-dev.github.io/" />\n  <meta property="og:type" content="website" />\n</head>`,
+          `  <link rel="canonical" href="${siteUrl}" />\n  <meta property="og:title" content="${title}" />\n  <meta property="og:description" content="${description}" />\n  <meta property="og:url" content="${siteUrl}" />\n  <meta property="og:type" content="website" />\n</head>`,
         );
       },
       async closeBundle() {

@@ -1,17 +1,17 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "Feira da Família",
   "short_name": "Feira Família",
   "description": "Peça frutas, verduras e legumes fresquinhos da Feira da Família.",
   "lang": "pt-BR",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f4f8f3",
   "theme_color": "#168344",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

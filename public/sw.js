@@ -1,5 +1,10 @@
-const CACHE = "feira-delivery-v2";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE = "feira-delivery-v3";
+const APP_BASE = self.registration.scope;
+const APP_SHELL = [
+  APP_BASE,
+  new URL("manifest.webmanifest", APP_BASE).href,
+  new URL("icon.svg", APP_BASE).href,
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP_SHELL)));
@@ -24,6 +29,6 @@ self.addEventListener("fetch", (event) => {
         caches.open(CACHE).then((cache) => cache.put(event.request, copy));
         return response;
       })
-      .catch(() => caches.match(event.request).then((response) => response || caches.match("/"))),
+      .catch(() => caches.match(event.request).then((response) => response || caches.match(APP_BASE))),
   );
 });

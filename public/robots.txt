@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://joaovitor123-dev.github.io/sitemap.xml
+Sitemap: https://joaovitor123-dev.github.io/feira-delivery/sitemap.xml
