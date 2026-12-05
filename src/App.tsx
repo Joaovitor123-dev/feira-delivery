@@ -4,6 +4,7 @@ import { supabase } from "./lib/supabase";
 import { createPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
 import { CustomerStore } from "./CustomerStore";
 import {
+  createId,
   currentProductPrice,
   DELIVERY_FEE_STORAGE_KEY,
   EXPENSES_STORAGE_KEY,
@@ -511,8 +512,13 @@ function App() {
     event.preventDefault();
     const price = Number(productPrice.replace(",", "."));
     const stock = Number(productStock);
-    if (!productName.trim() || !Number.isFinite(price) || price <= 0 || !Number.isInteger(stock) || stock < 0) {
-      setToast("Informe nome, preço e estoque válidos.");
+    const validStock = productUnit === "kg"
+      ? Number.isInteger(stock * 2) && stock >= 0
+      : Number.isInteger(stock) && stock >= 0;
+    if (!productName.trim() || !Number.isFinite(price) || price <= 0 || !validStock) {
+      setToast(productUnit === "kg"
+        ? "Informe nome e preço válidos; estoque em kg deve avançar de 0,5 em 0,5."
+        : "Informe nome, preço e estoque inteiro válidos.");
       return;
     }
     const details = {
@@ -695,7 +701,7 @@ function App() {
         return;
       }
     } else {
-      expense = { ...details, id: crypto.randomUUID() };
+      expense = { ...details, id: createId() };
     }
     setExpenses((current) => [expense, ...current]);
     setToast("Despesa registrada.");
@@ -826,7 +832,7 @@ function App() {
     const fee = details.fulfillment === "Entrega" && !freeDelivery ? deliveryFee : 0;
     const createdAt = new Date();
     const newOrder: Order = {
-      id: `#${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+      id: `#${createId().slice(0, 8).toUpperCase()}`,
       customer: details.customer.trim(),
       phone: details.phone.trim(),
       time: `Hoje às ${createdAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`,
@@ -974,7 +980,7 @@ function App() {
           <div className="modal-heading"><div><span className="eyebrow">CATÁLOGO</span><h2>{editingProduct ? "Editar produto" : "Novo produto"}</h2></div><button type="button" className="close-button" onClick={() => setShowProductForm(false)} aria-label="Fechar">×</button></div>
           <div className="photo-field"><span className="photo-label">Foto do produto</span><div className="photo-picker-row">{productImage ? <img className="photo-preview" src={productImage} alt="Prévia da foto do produto" /> : <span className="photo-placeholder">🖼️</span>}<div className="photo-picker-copy"><strong>{productImage ? "Foto selecionada" : "Escolha uma foto da galeria"}</strong><small>JPG, PNG ou outro formato de imagem</small><label className="photo-picker-button">{productImage ? "Trocar foto" : "Selecionar foto"}<input type="file" accept="image/*" onChange={(event) => { void chooseProductImage(event.target.files?.[0]); event.target.value = ""; }} /></label></div>{productImage && <button className="remove-photo" type="button" onClick={() => setProductImage("")}>Remover</button>}</div></div>
           <label>Nome do produto<input autoFocus value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Ex.: Maçã fuji" /></label>
-          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step="1" value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
+          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step={productUnit === "kg" ? "0.5" : "1"} value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
           <p className="form-note">{supabase ? "O produto será salvo no banco de dados da loja." : "O produto será salvo apenas neste dispositivo nesta versão inicial."}</p>
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowProductForm(false)}>Cancelar</button><button type="submit" className="button-primary">{editingProduct ? "Salvar alterações" : "Adicionar produto"}</button></div>
         </form>
@@ -1205,7 +1211,7 @@ function OffersPage({ products, offers, onSave, onToggle, onDelete, onNavigate, 
       return;
     }
     onSave({
-      id: editingOffer?.id ?? crypto.randomUUID(),
+      id: editingOffer?.id ?? createId(),
       productId,
       discountPercent: discount,
       active: editingOffer?.active ?? true,

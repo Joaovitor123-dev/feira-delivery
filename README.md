@@ -55,6 +55,8 @@ O endereço gratuito da loja é <https://joaovitor123-dev.github.io/feira-delive
 
 Crie os secrets `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em **Settings → Secrets and variables → Actions** antes de publicar; sem eles, o workflow para em vez de publicar uma página de prévia. Use somente a chave `publishable`/anon — nunca `service_role` — e execute o workflow em **Actions → Deploy public storefront → Run workflow**.
 
+O app oculta a página quando detecta que foi aberta dentro de um `iframe`, como mitigação contra clickjacking. O GitHub Pages não permite configurar cabeçalhos HTTP personalizados; para uma proteção mais forte, publique atrás de um serviço que envie `Content-Security-Policy: frame-ancestors 'none'` e `X-Frame-Options: DENY`.
+
 ## Limitações desta versão
 
 O build inicial é uma página de apresentação; não recebe pedidos nem mostra catálogo. Com Supabase, catálogo, ofertas, pedidos, despesas e configurações são sincronizados; sem as variáveis, o painel local continua em modo de prévia e salva dados apenas no navegador. O site não processa cobranças.
