@@ -61,7 +61,7 @@ export type CheckoutDetails = {
   lines: CartLine[];
 };
 
-export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, onPlaceOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null> }) {
+export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, panelPath, onPlaceOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; panelPath: string; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null> }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todos");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -241,7 +241,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
         </article>;
       })}</div>}
     </section>
-    <footer className="shop-footer"><span>{storeSettings.name} · Fresquinho, do nosso jeito.</span>{whatsappNumber.length >= 10 && <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer">Fale conosco no WhatsApp</a>}</footer>
+    <footer className="shop-footer"><span>{storeSettings.name} · Fresquinho, do nosso jeito.</span><div className="shop-footer-links">{whatsappNumber.length >= 10 && <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noreferrer">Fale conosco no WhatsApp</a>}<a href={panelPath}>Sou lojista? Acessar painel</a></div></footer>
     {cartCount > 0 && <button className="shop-mobile-cart" onClick={() => { setCartOpen(true); setCheckingOut(false); }}><span><Icon name="bag" size={18} /> Ver sacola ({cartCount})</span><strong>{money(subtotal)}</strong></button>}
     {cartOpen && <div className="shop-cart-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setCartOpen(false); setCheckingOut(false); } }}>
       <aside className="shop-cart-panel" aria-label={checkingOut ? "Finalizar pedido" : "Sua sacola"}>

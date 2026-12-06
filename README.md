@@ -1,6 +1,6 @@
 # Feira Delivery
 
-Aplicativo web responsivo e instalável (PWA) com vitrine pública para clientes e painel privado para o responsável pela loja.
+Aplicativo web responsivo e instalável (PWA) com vitrine pública para clientes e painel privado para lojistas. Cada conta administra sua própria loja, catálogo, configurações e pedidos.
 
 ## Executar localmente
 
@@ -28,14 +28,14 @@ Em **Minha loja**, use **Configurar/Editar** no item de horário de funcionament
 
 No modo de prévia, os dados locais são separados por identificador da loja: a Feira da Família usa `feira-da-familia`; outras vitrines podem ser abertas por `/<identificador>` e seus painéis de prévia por `/painel/<identificador>`. Os dados antigos da Feira da Família são migrados para o espaço dela sem apagar as chaves originais.
 
-## Configurar o login privado
+## Configurar contas e lojas
 
-1. Crie um projeto no Supabase e habilite o provedor **Email** em Authentication.
-2. Desative o cadastro público e crie a conta do responsável em **Authentication → Users**.
-3. Configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em `.env.local` para desenvolvimento e em `.env.pages-supabase.local` para o build público. Use a URL do projeto e a chave **publishable** (ou anon) do Supabase. Ambos os arquivos locais são ignorados pelo Git.
-4. No SQL Editor, execute as migrations em ordem: `supabase/migrations/20261204112000_public_storefront.sql` e `supabase/migrations/20261204145500_admin_expenses.sql`.
-5. Vincule a conta criada à loja Feira da Família atualizando `public.stores.owner_id` com o ID da conta em `auth.users`. A conta só poderá abrir o painel depois desse vínculo.
-6. Reinicie o servidor (`npm run dev`). O painel exige login e carrega produtos, ofertas, pedidos, despesas e configurações do Supabase.
+1. Crie um projeto no Supabase e habilite o provedor **Email** em Authentication. Permita novos cadastros; a confirmação de e-mail pode permanecer ativada.
+2. Configure `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em `.env.local` para desenvolvimento e em `.env.pages-supabase.local` para o build público. Use a URL do projeto e a chave **publishable** (ou anon) do Supabase. Ambos os arquivos locais são ignorados pelo Git.
+3. No SQL Editor, execute as migrations em ordem: `supabase/migrations/20261204112000_public_storefront.sql`, `supabase/migrations/20261204145500_admin_expenses.sql` e `supabase/migrations/20261205230000_multi_tenant_accounts.sql`.
+4. Se a loja Feira da Família já existia, mantenha seu vínculo atual em `public.stores.owner_id`. Para uma instalação nova, crie a primeira conta em **Authentication → Users** e vincule-a à loja inicial pelo ID em `auth.users`.
+5. Configure a URL do site em **Authentication → URL Configuration** e permita os endereços de redirecionamento usados no desenvolvimento e na publicação. Isso é necessário para confirmar novos e-mails.
+6. Reinicie o servidor (`npm run dev`). Cada pessoa poderá abrir o painel, criar uma conta, confirmar o e-mail se solicitado, entrar e cadastrar uma loja. A conta fica vinculada a uma única loja; as regras do banco restringem os dados pelo responsável da loja.
 
 Use somente a chave pública/anon no frontend. Nunca coloque a chave `service_role` no aplicativo. Não configure o Supabase até estar pronto para ativar a proteção: o modo de prévia deixa o painel aberto.
 
@@ -51,7 +51,7 @@ O build Supabase publica a vitrine da Feira da Família em `/feira-delivery/` e 
 
 ## Publicar no GitHub Pages
 
-O endereço gratuito da loja é <https://joaovitor123-dev.github.io/feira-delivery/>; o painel fica em <https://joaovitor123-dev.github.io/feira-delivery/painel/feira-da-familia/>. O workflow `.github/workflows/pages.yml` publica os dois automaticamente quando há um push para `main`. No repositório, configure **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+O endereço gratuito da Feira da Família é <https://joaovitor123-dev.github.io/feira-delivery/>; o painel de entrada/cadastro fica em <https://joaovitor123-dev.github.io/feira-delivery/painel/feira-da-familia/>. Cada nova loja tem sua própria vitrine em `https://joaovitor123-dev.github.io/feira-delivery/<identificador>/`. O workflow `.github/workflows/pages.yml` publica o site automaticamente quando há um push para `main`. No repositório, configure **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
 Crie os secrets `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` em **Settings → Secrets and variables → Actions** antes de publicar; sem eles, o workflow para em vez de publicar uma página de prévia. Use somente a chave `publishable`/anon — nunca `service_role` — e execute o workflow em **Actions → Deploy public storefront → Run workflow**.
 

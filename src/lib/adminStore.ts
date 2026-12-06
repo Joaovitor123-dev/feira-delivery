@@ -14,6 +14,7 @@ import {
 
 export type AdminStoreData = {
   storeId: string;
+  storeSlug: string;
   products: Product[];
   offers: Offer[];
   orders: Order[];
@@ -131,9 +132,10 @@ function parseExpense(value: unknown): Expense {
   return { id, description, amount: expense.amount, date, category };
 }
 
-function parseStore(value: unknown): { id: string; settings: StoreSettings; deliveryFee: number; freeDelivery: boolean } {
+function parseStore(value: unknown): { id: string; slug: string; settings: StoreSettings; deliveryFee: number; freeDelivery: boolean } {
   if (!isRecord(value)
     || typeof value.id !== "string"
+    || typeof value.slug !== "string"
     || typeof value.name !== "string"
     || typeof value.description !== "string"
     || typeof value.whatsapp !== "string"
@@ -148,6 +150,7 @@ function parseStore(value: unknown): { id: string; settings: StoreSettings; deli
   }
   return {
     id: value.id,
+    slug: value.slug,
     settings: {
       name: value.name,
       description: value.description,
@@ -160,14 +163,14 @@ function parseStore(value: unknown): { id: string; settings: StoreSettings; deli
   };
 }
 
-export async function fetchAdminStoreData(storeSlug: string): Promise<AdminStoreData> {
+export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
   const client = requireSupabase();
   const { data: storeData, error: storeError } = await client
     .from("stores")
-    .select("id, name, description, whatsapp, pix_key, opening_hours, delivery_fee, free_delivery")
-    .eq("slug", storeSlug)
-    .single();
+    .select("id, slug, name, description, whatsapp, pix_key, opening_hours, delivery_fee, free_delivery")
+    .maybeSingle();
   if (storeError) throwQueryError("Não foi possível carregar a loja vinculada à conta", storeError);
+  if (!storeData) return null;
   const store = parseStore(storeData);
 
   const [productsResult, offersResult, ordersResult, expensesResult] = await Promise.all([
@@ -186,6 +189,7 @@ export async function fetchAdminStoreData(storeSlug: string): Promise<AdminStore
 
   return {
     storeId: store.id,
+    storeSlug: store.slug,
     products: productsResult.data.map(parseProduct),
     offers: offersResult.data.map(parseOffer),
     orders: ordersResult.data.map(parseOrder),
@@ -194,6 +198,24 @@ export async function fetchAdminStoreData(storeSlug: string): Promise<AdminStore
     deliveryFee: store.deliveryFee,
     freeDelivery: store.freeDelivery,
   };
+}
+
+export async function createAdminStore(ownerId: string, name: string, slug: string): Promise<void> {
+  const { error } = await requireSupabase()
+    .from("stores")
+    .insert({
+      owner_id: ownerId,
+      slug,
+      name: name.trim(),
+    });
+  if (!error) return;
+  if (error.code === "23505" && error.message.includes("stores_slug_key")) {
+    throw new Error("Esse endereço de loja já está em uso. Escolha outro.");
+  }
+  if (error.code === "23505" && error.message.includes("stores_owner_id_key")) {
+    throw new Error("Esta conta já possui uma loja.");
+  }
+  throwQueryError("Não foi possível criar a loja", error);
 }
 
 export async function saveStoreSettings(

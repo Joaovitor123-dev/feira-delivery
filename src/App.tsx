@@ -19,6 +19,7 @@ import {
   PRODUCTS_STORAGE_KEY,
   rankSoldProducts,
   readAppRoute,
+  DEFAULT_TENANT_SLUG,
   readDeliveryFee,
   readExpenses,
   readFreeDelivery,
@@ -65,6 +66,17 @@ function readCurrentRoute() {
   return readAppRoute(import.meta.env.MODE === "pages-supabase" && appPath === "/"
     ? "/feira-da-familia"
     : appPath);
+}
+
+function publicStorePath(storeSlug: string): string {
+  if (import.meta.env.MODE !== "pages-supabase") return storefrontPath(storeSlug);
+  if (storeSlug === DEFAULT_TENANT_SLUG) return import.meta.env.BASE_URL;
+  return `${import.meta.env.BASE_URL}${storeSlug}/`;
+}
+
+function adminPanelPath(storeSlug: string): string {
+  const path = `painel/${storeSlug}/`;
+  return import.meta.env.MODE === "pages-supabase" ? `${import.meta.env.BASE_URL}${path}` : `/${path}`;
 }
 
 function orderMatchesDashboardPeriod(order: Order, period: DashboardPeriod, now: Date): boolean {
@@ -153,19 +165,20 @@ function App() {
   const isCustomerStore = import.meta.env.MODE === "pages-supabase"
     ? route.isCustomerStore
     : isPublicStoreBuild || route.isCustomerStore;
-  const customerStorePath = import.meta.env.MODE === "pages-supabase"
-    ? import.meta.env.BASE_URL
-    : storefrontPath(tenantSlug);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [adminStoreId, setAdminStoreId] = useState<string | null>(null);
-  const [adminDataStatus, setAdminDataStatus] = useState<"idle" | "loading" | "ready" | "error">(supabase ? "loading" : "ready");
+  const [adminStoreSlug, setAdminStoreSlug] = useState<string | null>(null);
+  const [adminDataStatus, setAdminDataStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">(supabase ? "loading" : "ready");
   const [adminDataError, setAdminDataError] = useState("");
+  const [storeCreationError, setStoreCreationError] = useState("");
   const [adminDataReloadKey, setAdminDataReloadKey] = useState(0);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isCreatingStore, setIsCreatingStore] = useState(false);
   const [page, setPage] = useState<Page>("Início");
   const [products, setProducts] = useState<Product[]>(() => readProducts(tenantSlug));
   const [orders, setOrders] = useState<Order[]>(() => readOrders(tenantSlug));
@@ -187,6 +200,8 @@ function App() {
   const [toast, setToast] = useState("");
   const [storefrontStatus, setStorefrontStatus] = useState<"loading" | "ready" | "error">(isPublicStoreBuild ? "loading" : "ready");
   const [storefrontError, setStorefrontError] = useState("");
+  const activeStoreSlug = supabase && adminStoreSlug ? adminStoreSlug : tenantSlug;
+  const customerStorePath = publicStorePath(activeStoreSlug);
 
   useEffect(() => {
     if (!isCustomerStore || !supabase) {
@@ -251,6 +266,7 @@ function App() {
   useEffect(() => {
     if (isCustomerStore || !supabase || !session) {
       setAdminStoreId(null);
+      setAdminStoreSlug(null);
       setAdminDataStatus("idle");
       return;
     }
@@ -258,9 +274,16 @@ function App() {
     let active = true;
     setAdminDataStatus("loading");
     setAdminDataError("");
-    void loadAdminStore().then(({ fetchAdminStoreData }) => fetchAdminStoreData(tenantSlug)).then((data) => {
+    void loadAdminStore().then(({ fetchAdminStoreData }) => fetchAdminStoreData()).then((data) => {
       if (!active) return;
+      if (!data) {
+        setAdminStoreId(null);
+        setAdminStoreSlug(null);
+        setAdminDataStatus("missing");
+        return;
+      }
       setAdminStoreId(data.storeId);
+      setAdminStoreSlug(data.storeSlug);
       setProducts(data.products);
       setOffers(data.offers);
       setOrders(data.orders);
@@ -279,7 +302,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [adminDataReloadKey, isCustomerStore, session, tenantSlug]);
+  }, [adminDataReloadKey, isCustomerStore, session]);
 
   const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -287,6 +310,7 @@ function App() {
 
     setIsSigningIn(true);
     setAuthError("");
+    setAuthNotice("");
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: loginEmail.trim(),
@@ -300,6 +324,57 @@ function App() {
       setAuthError(error instanceof Error ? error.message : "Não foi possível entrar. Confira seus dados e tente novamente.");
     } finally {
       setIsSigningIn(false);
+    }
+  };
+
+  const signUp = async (email: string, password: string, confirmation: string): Promise<boolean> => {
+    if (!supabase) return false;
+    setAuthError("");
+    setAuthNotice("");
+    if (password !== confirmation) {
+      setAuthError("As senhas não coincidem.");
+      return false;
+    }
+
+    setIsSigningIn(true);
+    try {
+      const emailRedirectTo = new URL(
+        `${import.meta.env.BASE_URL}painel/${DEFAULT_TENANT_SLUG}/`,
+        window.location.origin,
+      ).toString();
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo },
+      });
+      if (error) throw error;
+      if (!data.user) throw new Error("O Supabase não confirmou a criação da conta.");
+      if (data.session) setSession(data.session);
+      else setAuthNotice("Conta criada. Confirme seu e-mail pelo link enviado antes de entrar.");
+      return true;
+    } catch (error) {
+      console.error("Não foi possível criar a conta do lojista.", error);
+      setAuthError(error instanceof Error ? error.message : "Não foi possível criar a conta.");
+      return false;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const createStore = async (name: string, slug: string) => {
+    if (!session) return;
+    setIsCreatingStore(true);
+    setStoreCreationError("");
+    try {
+      const { createAdminStore } = await loadAdminStore();
+      await createAdminStore(session.user.id, name, slug);
+      setAdminDataStatus("loading");
+      setAdminDataReloadKey((current) => current + 1);
+    } catch (error) {
+      console.error("Não foi possível criar a loja do lojista.", error);
+      setStoreCreationError(error instanceof Error ? error.message : "Não foi possível criar a loja.");
+    } finally {
+      setIsCreatingStore(false);
     }
   };
 
@@ -881,7 +956,7 @@ function App() {
     if (storefrontStatus === "error") {
       return <main className="shop-shell"><section className="shop-empty" role="alert"><h2>Vitrine indisponível</h2><p>{storefrontError}</p></section></main>;
     }
-    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} onPlaceOrder={placeOrder} />;
+    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} onPlaceOrder={placeOrder} />;
   }
 
   if (supabase && !authReady) {
@@ -889,7 +964,7 @@ function App() {
   }
 
   if (supabase && !session) {
-    return <AdminLogin email={loginEmail} password={loginPassword} error={authError} isSubmitting={isSigningIn} storeName={storeSettings.name} storePath={customerStorePath} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} />;
+    return <AdminLogin email={loginEmail} password={loginPassword} error={authError} notice={authNotice} isSubmitting={isSigningIn} storePath={customerStorePath} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} onSignUp={signUp} />;
   }
 
   if (supabase && session && adminDataStatus === "loading") {
@@ -901,11 +976,15 @@ function App() {
       <span className="auth-brand-mark"><Icon name="leaf" size={22} /></span>
       <span className="eyebrow">CONFIGURAÇÃO DA LOJA</span>
       <h1>Não foi possível abrir o painel</h1>
-      <p>Confira se as migrations foram aplicadas e se a conta está vinculada à Feira da Família como responsável.</p>
+      <p>Confira se as migrations foram aplicadas e se esta conta possui uma loja vinculada.</p>
       <p className="auth-error" role="alert">{adminDataError}</p>
       <button className="button-primary auth-submit" onClick={() => setAdminDataReloadKey((current) => current + 1)}>Tentar novamente</button>
       <button className="button-secondary auth-submit" onClick={() => { void signOut(); }}>Sair</button>
     </section></main>;
+  }
+
+  if (supabase && session && adminDataStatus === "missing") {
+    return <CreateStorePage error={storeCreationError} isSubmitting={isCreatingStore} onSubmit={createStore} onSignOut={() => { void signOut(); }} />;
   }
 
   const accountEmail = session?.user.email ?? (supabase ? "Responsável" : "Prévia local");
@@ -963,7 +1042,7 @@ function App() {
           {page === "Produtos" && <ProductsPage products={filteredProducts} allProducts={products} category={category} query={query} setCategory={setCategory} setQuery={setQuery} onToggle={toggleProduct} onAdd={openNewProduct} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} isRemote={!!supabase} />}
           {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} onDeleteCompleted={removeCompletedOrders} isRemote={!!supabase} />}
           {page === "Ofertas" && <OffersPage products={products} offers={offers} onSave={saveOffer} onToggle={toggleOffer} onDelete={deleteOffer} onNavigate={navigate} onToast={setToast} />}
-          {page === "Minha loja" && <StorePage deliveryFee={deliveryFee} freeDelivery={freeDelivery} settings={storeSettings} tenantSlug={tenantSlug} onDeliveryFeeChange={setDeliveryFee} onFreeDeliveryChange={setFreeDelivery} onOpenStore={openCustomerStore} onSaveSettings={saveStoreSettings} onToast={setToast} />}
+          {page === "Minha loja" && <StorePage deliveryFee={deliveryFee} freeDelivery={freeDelivery} settings={storeSettings} tenantSlug={activeStoreSlug} onDeliveryFeeChange={setDeliveryFee} onFreeDeliveryChange={setFreeDelivery} onOpenStore={openCustomerStore} onSaveSettings={saveStoreSettings} onToast={setToast} />}
           {page === "Mais" && <MorePage onNavigate={navigate} onToast={setToast} />}
           {page === "Relatórios" && <ReportsPage orders={orders} isRemote={!!supabase} />}
           {page === "Financeiro" && <FinancePage orders={orders} expenses={expenses} onAddExpense={addExpense} onDeleteExpense={deleteExpense} onToast={setToast} isRemote={!!supabase} />}
@@ -990,29 +1069,102 @@ function App() {
   );
 }
 
-function AdminLogin({ email, password, error, isSubmitting, storeName, storePath, onEmailChange, onPasswordChange, onSubmit }: {
+function CreateStorePage({ error, isSubmitting, onSubmit, onSignOut }: {
+  error: string;
+  isSubmitting: boolean;
+  onSubmit: (name: string, slug: string) => Promise<void>;
+  onSignOut: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [validationError, setValidationError] = useState("");
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const normalizedSlug = slug.trim().toLowerCase();
+    if (!name.trim()) {
+      setValidationError("Informe o nome da loja.");
+      return;
+    }
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalizedSlug)
+      || ["painel", "loja", "feira-delivery"].includes(normalizedSlug)) {
+      setValidationError("Escolha um endereço sem espaços, usando letras minúsculas, números e hífens.");
+      return;
+    }
+    setValidationError("");
+    void onSubmit(name.trim(), normalizedSlug);
+  };
+
+  return <main className="auth-page"><section className="auth-card">
+    <span className="auth-brand-mark"><Icon name="store" size={22} /></span>
+    <span className="eyebrow">SUA LOJA</span>
+    <h1>Crie sua loja</h1>
+    <p>Escolha o nome e o endereço público da sua vitrine.</p>
+    <form className="auth-form" onSubmit={submit}>
+      <label>Nome da loja<input required maxLength={60} value={name} onChange={(event) => {
+        const nextName = event.target.value;
+        setName(nextName);
+        if (!slugEdited) {
+          setSlug(nextName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60).replace(/-$/g, ""));
+        }
+      }} placeholder="Ex.: Feira do João" /></label>
+      <label>Endereço da loja<input required maxLength={60} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={slug} onChange={(event) => {
+        setSlugEdited(true);
+        setSlug(event.target.value);
+      }} placeholder="feira-do-joao" /></label>
+      {(validationError || error) && <p className="auth-error" role="alert">{validationError || error}</p>}
+      <button className="button-primary auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? "Criando loja..." : "Criar minha loja"}</button>
+    </form>
+    <button className="auth-public-link" type="button" onClick={onSignOut}>Sair da conta</button>
+  </section></main>;
+}
+
+function AdminLogin({ email, password, error, notice, isSubmitting, storePath, onEmailChange, onPasswordChange, onSubmit, onSignUp }: {
   email: string;
   password: string;
   error: string;
+  notice: string;
   isSubmitting: boolean;
-  storeName: string;
   storePath: string;
   onEmailChange: (email: string) => void;
   onPasswordChange: (password: string) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSignUp: (email: string, password: string, confirmation: string) => Promise<boolean>;
 }) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [confirmation, setConfirmation] = useState("");
+
+  const submitSignUp = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (await onSignUp(email, password, confirmation)) {
+      setMode("login");
+      setConfirmation("");
+    }
+  };
+
   return <main className="auth-page">
     <section className="auth-card">
       <span className="auth-brand-mark"><Icon name="leaf" size={22} /></span>
-      <span className="eyebrow">ÁREA RESTRITA</span>
-      <h1>Entrar no painel</h1>
-      <p>Acesso exclusivo para quem administra {storeName}.</p>
-      <form className="auth-form" onSubmit={onSubmit}>
+      <span className="eyebrow">{mode === "login" ? "ÁREA DO LOJISTA" : "NOVA CONTA"}</span>
+      <h1>{mode === "login" ? "Entrar no painel" : "Criar conta"}</h1>
+      <p>{mode === "login" ? "Entre para administrar sua loja ou crie uma conta para começar." : "Use seu e-mail para criar uma conta de lojista."}</p>
+      {mode === "login" ? <form className="auth-form" onSubmit={onSubmit}>
         <label>E-mail<input type="email" autoComplete="username" required value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="voce@email.com" /></label>
         <label>Senha<input type="password" autoComplete="current-password" required value={password} onChange={(event) => onPasswordChange(event.target.value)} placeholder="Sua senha" /></label>
         {error && <p className="auth-error" role="alert">{error}</p>}
+        {notice && <p className="auth-notice" role="status">{notice}</p>}
         <button className="button-primary auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? "Entrando..." : "Entrar"}</button>
-      </form>
+      </form> : <form className="auth-form" onSubmit={(event) => { void submitSignUp(event); }}>
+        <label>E-mail<input type="email" autoComplete="email" required value={email} onChange={(event) => onEmailChange(event.target.value)} placeholder="voce@email.com" /></label>
+        <label>Senha<input type="password" autoComplete="new-password" minLength={6} required value={password} onChange={(event) => onPasswordChange(event.target.value)} placeholder="Mínimo de 6 caracteres" /></label>
+        <label>Confirmar senha<input type="password" autoComplete="new-password" minLength={6} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder="Digite a senha novamente" /></label>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <button className="button-primary auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? "Criando conta..." : "Criar minha conta"}</button>
+      </form>}
+      <button className="auth-public-link" type="button" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
+        {mode === "login" ? "Ainda não tem conta? Criar conta" : "Já tem conta? Entrar"}
+      </button>
       <a className="auth-public-link" href={storePath}>Sou cliente: abrir a loja pública</a>
     </section>
   </main>;

@@ -622,6 +622,9 @@ h1, h2, h3, p { margin-top: 0; }
 .shop-empty h3 { margin: 9px 0 5px; font: 700 14px Manrope, sans-serif; }
 .shop-empty p { max-width: 330px; margin: 0; color: #879289; font-size: 10px; line-height: 1.5; }
 .shop-footer { max-width: 1160px; margin: 27px auto 0; padding: 18px 0; display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid #e6ece6; color: #89958c; font-size: 9px; }
+.shop-footer-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 14px; }
+.shop-footer-links a { color: #377c49; text-decoration: none; }
+.shop-footer-links a:hover { text-decoration: underline; }
 .shop-mobile-cart { display: none; }
 .shop-cart-backdrop { position: fixed; inset: 0; z-index: 12; display: flex; justify-content: flex-end; background: #17241b66; }
 .shop-cart-panel { width: min(100%, 470px); height: 100%; display: flex; flex-direction: column; padding: 24px; background: #fff; box-shadow: -10px 0 40px #10201520; }
@@ -756,7 +759,8 @@ h1, h2, h3, p { margin-top: 0; }
 .auth-submit { width: 100%; min-height: 42px; margin-top: 2px; font-size: 12px; }
 .auth-submit:disabled { opacity: .7; cursor: wait; }
 .auth-error { margin: 0; padding: 10px 11px; border-radius: 7px; background: #fff2ef; color: #a3483e; font-size: 10px; line-height: 1.45; }
-.auth-public-link { display: block; margin-top: 20px; color: #377c49; font-size: 10px; font-weight: 600; text-align: center; text-decoration: none; }
+.auth-notice { margin: 0; padding: 10px 11px; border-radius: 7px; background: #eff8ef; color: #377c49; font-size: 10px; line-height: 1.45; }
+.auth-public-link { display: block; margin: 20px auto 0; padding: 0; border: 0; background: none; color: #377c49; font-family: inherit; font-size: 10px; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
 .auth-public-link:hover { text-decoration: underline; }
 .auth-store-link { width: 100%; min-height: 42px; font-size: 11px; text-decoration: none; }
 .auth-loading { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #647168; font-size: 12px; }
