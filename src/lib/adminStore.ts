@@ -215,6 +215,9 @@ export async function createAdminStore(ownerId: string, name: string, slug: stri
   if (error.code === "23505" && error.message.includes("stores_owner_id_key")) {
     throw new Error("Esta conta já possui uma loja.");
   }
+  if (error.code === "42501") {
+    throw new Error("O Supabase ainda não liberou a criação de lojas. Execute a migration 20261205230000_multi_tenant_accounts.sql no SQL Editor e tente novamente.");
+  }
   throwQueryError("Não foi possível criar a loja", error);
 }
 

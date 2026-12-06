@@ -39,6 +39,8 @@ No modo de prévia, os dados locais são separados por identificador da loja: a 
 
 Use somente a chave pública/anon no frontend. Nunca coloque a chave `service_role` no aplicativo. Não configure o Supabase até estar pronto para ativar a proteção: o modo de prévia deixa o painel aberto.
 
+Se a criação da loja retornar `42501` ou “permission denied for table stores”, confirme que a migration `20261205230000_multi_tenant_accounts.sql` foi executada depois das duas migrations anteriores. Ela libera a inserção somente para contas autenticadas e aplica a política de propriedade.
+
 ## Lançar primeiro a página pública
 
 O primeiro build público (`npm run build:pages`) gera uma página de apresentação da Feira da Família sem painel administrativo, login ou dependência do Supabase. Como o catálogo real ainda não foi conectado, essa página informa que a vitrine está em preparação e não aceita pedidos.
