@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import { cancelPublicOrder as cancelCustomerOrder, createPublicOrder, fetchPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
@@ -858,12 +858,12 @@ function App() {
     window.open(customerStorePath, "_blank", "noopener,noreferrer");
   };
 
-  const findCustomerOrder = async (displayId: string, phone: string): Promise<Order | null> => {
+  const findCustomerOrder = useCallback(async (displayId: string, phone: string): Promise<Order | null> => {
     if (!supabase) return null;
     return fetchPublicOrder(tenantSlug, displayId, phone);
-  };
+  }, [tenantSlug]);
 
-  const cancelCustomerOrderByBuyer = async (displayId: string, phone: string): Promise<boolean> => {
+  const cancelCustomerOrderByBuyer = useCallback(async (displayId: string, phone: string): Promise<boolean> => {
     if (!supabase) return false;
     const cancelled = await cancelCustomerOrder(tenantSlug, displayId, phone);
     if (cancelled) {
@@ -876,7 +876,7 @@ function App() {
       }
     }
     return cancelled;
-  };
+  }, [tenantSlug]);
 
   const placeOrder = async (details: {
     customer: string;
@@ -974,7 +974,7 @@ function App() {
     if (storefrontStatus === "error") {
       return <main className="shop-shell"><section className="shop-empty" role="alert"><h2>Vitrine indisponível</h2><p>{storefrontError}</p></section></main>;
     }
-    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} canTrackOrders={Boolean(supabase)} onPlaceOrder={placeOrder} onFindOrder={findCustomerOrder} onCancelOrder={cancelCustomerOrderByBuyer} />;
+    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} storeSlug={tenantSlug} canTrackOrders={Boolean(supabase)} onPlaceOrder={placeOrder} onFindOrder={findCustomerOrder} onCancelOrder={cancelCustomerOrderByBuyer} />;
   }
 
   if (supabase && !authReady) {

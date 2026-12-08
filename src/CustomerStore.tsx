@@ -50,6 +50,33 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.leaf}</svg>;
 }
 type CartLine = { productId: number; quantity: number };
+type SavedOrderAccess = { displayId: string; phone: string };
+
+function customerOrderAccessStorageKey(storeSlug: string): string {
+  return `feira-customer-orders-v1:${storeSlug}`;
+}
+
+function readSavedOrderAccess(storeSlug: string): SavedOrderAccess[] {
+  try {
+    const saved = localStorage.getItem(customerOrderAccessStorageKey(storeSlug));
+    if (!saved) return [];
+    const parsed: unknown = JSON.parse(saved);
+    if (!Array.isArray(parsed)) throw new Error("Formato dos pedidos acompanhados inválido.");
+    return parsed.filter((item): item is SavedOrderAccess =>
+      typeof item === "object"
+      && item !== null
+      && "displayId" in item
+      && typeof item.displayId === "string"
+      && item.displayId.trim().length > 0
+      && "phone" in item
+      && typeof item.phone === "string"
+      && item.phone.trim().length > 0,
+    );
+  } catch (error) {
+    console.error("Não foi possível recuperar os pedidos acompanhados neste navegador.", error);
+    return [];
+  }
+}
 
 function orderSubmissionErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
@@ -94,7 +121,7 @@ export type CheckoutDetails = {
   lines: CartLine[];
 };
 
-export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, panelPath, canTrackOrders, onPlaceOrder, onFindOrder, onCancelOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; panelPath: string; canTrackOrders: boolean; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null>; onFindOrder: (displayId: string, phone: string) => Promise<Order | null>; onCancelOrder: (displayId: string, phone: string) => Promise<boolean> }) {
+export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, panelPath, storeSlug, canTrackOrders, onPlaceOrder, onFindOrder, onCancelOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; panelPath: string; storeSlug: string; canTrackOrders: boolean; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null>; onFindOrder: (displayId: string, phone: string) => Promise<Order | null>; onCancelOrder: (displayId: string, phone: string) => Promise<boolean> }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todos");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -113,6 +140,10 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   const [lookupOrderId, setLookupOrderId] = useState("");
   const [lookupPhone, setLookupPhone] = useState("");
   const [trackedOrder, setTrackedOrder] = useState<Order | null>(null);
+  const [savedOrderAccess, setSavedOrderAccess] = useState<SavedOrderAccess[]>(() => canTrackOrders ? readSavedOrderAccess(storeSlug) : []);
+  const [savedOrders, setSavedOrders] = useState<Order[]>([]);
+  const [savedOrdersNotice, setSavedOrdersNotice] = useState("");
+  const [orderAccessStorageNotice, setOrderAccessStorageNotice] = useState("");
   const [isLookingUpOrder, setIsLookingUpOrder] = useState(false);
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
   const [orderLookupNotice, setOrderLookupNotice] = useState("");
@@ -143,6 +174,60 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     "Dinheiro na entrega/retirada",
     "Cartão na entrega/retirada",
   ];
+
+  useEffect(() => {
+    if (!canTrackOrders) return;
+    try {
+      const key = customerOrderAccessStorageKey(storeSlug);
+      if (savedOrderAccess.length === 0) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(savedOrderAccess));
+      setOrderAccessStorageNotice("");
+    } catch (error) {
+      console.error("Não foi possível salvar o acesso aos pedidos neste navegador.", error);
+      setOrderAccessStorageNotice("Este navegador não conseguiu salvar o acompanhamento dos pedidos.");
+    }
+  }, [canTrackOrders, savedOrderAccess, storeSlug]);
+
+  useEffect(() => {
+    if (!canTrackOrders || savedOrderAccess.length === 0) {
+      setSavedOrders([]);
+      return;
+    }
+
+    let active = true;
+    const refreshSavedOrders = async () => {
+      try {
+        const results = await Promise.all(savedOrderAccess.map((access) => onFindOrder(access.displayId, access.phone)));
+        if (!active) return;
+        const retainedAccess: SavedOrderAccess[] = [];
+        const currentOrders: Order[] = [];
+        const completedIds = new Set<string>();
+        results.forEach((order, index) => {
+          if (!order) return;
+          if (order.status === "Concluído") {
+            completedIds.add(order.id);
+            return;
+          }
+          retainedAccess.push(savedOrderAccess[index]);
+          currentOrders.push(order);
+        });
+        setSavedOrders(currentOrders);
+        setSavedOrderAccess((current) => JSON.stringify(current) === JSON.stringify(retainedAccess) ? current : retainedAccess);
+        setTrackedOrder((current) => current && completedIds.has(current.id) ? null : current);
+        setSavedOrdersNotice("");
+      } catch (error) {
+        console.error("Não foi possível atualizar os pedidos acompanhados.", error);
+        if (active) setSavedOrdersNotice("Não foi possível atualizar seus pedidos agora; tentaremos novamente.");
+      }
+    };
+
+    void refreshSavedOrders();
+    const intervalId = window.setInterval(() => { void refreshSavedOrders(); }, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [canTrackOrders, onFindOrder, savedOrderAccess]);
 
   useEffect(() => {
     if (!pixKey && payment === "Pix") setPayment("Dinheiro na entrega/retirada");
@@ -210,6 +295,13 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     setNotice("");
   };
 
+  const rememberOrder = (order: Order, phone: string) => {
+    if (order.status === "Concluído") return;
+    const access = { displayId: order.id, phone };
+    setSavedOrderAccess((current) => [access, ...current.filter((item) => item.displayId !== order.id)]);
+    setSavedOrders((current) => [order, ...current.filter((item) => item.id !== order.id)]);
+  };
+
   const findOrder = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isLookingUpOrder) return;
@@ -217,8 +309,10 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     setOrderLookupNotice("");
     try {
       const order = await onFindOrder(lookupOrderId.trim(), lookupPhone.trim());
-      setTrackedOrder(order);
+      setTrackedOrder(order?.status === "Concluído" ? null : order);
+      if (order && order.status !== "Concluído") rememberOrder(order, lookupPhone.trim());
       if (!order) setOrderLookupNotice("Não encontramos um pedido com esses dados. Confira o número e o telefone da compra.");
+      else if (order.status === "Concluído") setOrderLookupNotice("Este pedido já foi concluído e não precisa mais de acompanhamento.");
     } catch (error) {
       console.error("Não foi possível consultar o pedido.", error);
       setOrderLookupNotice("Não foi possível consultar o pedido agora. Tente novamente.");
@@ -227,24 +321,34 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     }
   };
 
-  const cancelTrackedOrder = async () => {
-    if (!trackedOrder || isCancellingOrder) return;
-    const refundNote = trackedOrder.payment === "Pix" ? " Se você já pagou, combine o reembolso com a loja." : "";
-    if (!window.confirm(`Deseja cancelar o pedido ${trackedOrder.id}?${refundNote}`)) return;
+  const cancelOrder = async (order: Order, phone: string) => {
+    if (isCancellingOrder) return;
+    const refundNote = order.payment === "Pix" ? " Se você já pagou, combine o reembolso com a loja." : "";
+    if (!window.confirm(`Deseja cancelar o pedido ${order.id}?${refundNote}`)) return;
     setIsCancellingOrder(true);
     setOrderLookupNotice("");
     try {
-      const cancelled = await onCancelOrder(trackedOrder.id, lookupPhone.trim());
+      const cancelled = await onCancelOrder(order.id, phone);
       if (cancelled) {
-        setTrackedOrder({ ...trackedOrder, status: "Cancelado" });
-        setOrderLookupNotice(trackedOrder.payment === "Pix"
+        const cancelledOrder = { ...order, status: "Cancelado" as const };
+        setTrackedOrder((current) => current?.id === order.id ? cancelledOrder : current);
+        setSavedOrders((current) => current.map((item) => item.id === order.id ? cancelledOrder : item));
+        setOrderLookupNotice(order.payment === "Pix"
           ? "Pedido cancelado. Se você já pagou via Pix, fale com a loja para combinar o reembolso."
           : "Pedido cancelado. O status do pedido foi atualizado.");
       } else {
-        const latestOrder = await onFindOrder(lookupOrderId.trim(), lookupPhone.trim());
-        setTrackedOrder(latestOrder);
+        const latestOrder = await onFindOrder(order.id, phone);
+        setTrackedOrder((current) => current?.id === order.id ? latestOrder?.status === "Concluído" ? null : latestOrder : current);
+        setSavedOrders((current) => latestOrder && latestOrder.status !== "Concluído"
+          ? current.map((item) => item.id === order.id ? latestOrder : item)
+          : current.filter((item) => item.id !== order.id));
+        if (!latestOrder || latestOrder.status === "Concluído") {
+          setSavedOrderAccess((current) => current.filter((item) => item.displayId !== order.id));
+        }
         setOrderLookupNotice(latestOrder && latestOrder.status !== "Recebido"
-          ? "Este pedido não pode mais ser cancelado pelo site porque já saiu de 'Recebido'."
+          ? latestOrder.status === "Concluído"
+            ? "O administrador concluiu este pedido; ele foi removido do acompanhamento."
+            : "Este pedido não pode mais ser cancelado pelo site porque já saiu de 'Recebido'."
           : "Não foi possível cancelar o pedido. Confira os dados e tente novamente.");
       }
     } catch (error) {
@@ -253,6 +357,10 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     } finally {
       setIsCancellingOrder(false);
     }
+  };
+
+  const cancelTrackedOrder = async () => {
+    if (trackedOrder) await cancelOrder(trackedOrder, lookupPhone.trim());
   };
 
   const submitOrder = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -307,6 +415,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
       setLookupOrderId(order.id);
       setLookupPhone(String(formData.get("phone") ?? ""));
       setTrackedOrder(order);
+      if (canTrackOrders) rememberOrder(order, String(formData.get("phone") ?? ""));
       setCompletedOrder(order);
       setCart([]);
       setCheckingOut(false);
@@ -337,6 +446,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     </header>
     {orderLookupOpen && <section className="shop-order-access" aria-label="Consultar pedido">
       <div className="shop-order-access-heading"><div><span className="eyebrow">SEM PRECISAR ENTRAR NA CONTA</span><h2>Consulte seu pedido</h2><p>Informe o número do pedido e o mesmo telefone usado na compra.</p></div><button type="button" className="close-button" onClick={() => { setOrderLookupOpen(false); setTrackedOrder(null); setOrderLookupNotice(""); }} aria-label="Fechar consulta">×</button></div>
+      <small className="shop-order-access-privacy">Ao consultar, salvamos o número e o telefone neste navegador para manter o acompanhamento. Evite usar aparelhos compartilhados.</small>
       <form className="shop-order-lookup-form" onSubmit={findOrder}>
         <label>Número do pedido<input required disabled={isLookingUpOrder || isCancellingOrder} value={lookupOrderId} onChange={(event) => setLookupOrderId(event.target.value)} placeholder="#A1B2C3D4" autoComplete="off" /></label>
         <label>Telefone / WhatsApp da compra<input required disabled={isLookingUpOrder || isCancellingOrder} type="tel" value={lookupPhone} onChange={(event) => setLookupPhone(event.target.value)} placeholder="(00) 00000-0000" autoComplete="tel" /></label>
@@ -356,6 +466,20 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
       <div className="shop-hero-art" aria-hidden="true"><span>🥬</span><span>🍊</span><span>🥑</span><i /></div>
       <div className="shop-delivery-note"><span>🚲</span><div><strong>Entrega e retirada</strong><small>Entrega {freeDelivery ? "grátis" : money(deliveryFee)} · Retirada grátis</small></div></div>
     </section>
+    {savedOrders.length > 0 && <section className="shop-saved-orders" aria-label="Pedidos acompanhados">
+      <div className="shop-saved-orders-heading"><div><span className="eyebrow">ACOMPANHAMENTO</span><h2>Seus pedidos</h2><p>O pedido fica aqui até o administrador marcá-lo como concluído.</p></div></div>
+      <div className="shop-saved-orders-list">{savedOrders.map((order) => {
+        const access = savedOrderAccess.find((item) => item.displayId === order.id);
+        return <article className="shop-saved-order" key={order.id}>
+          <div className="shop-saved-order-top"><strong>{order.id}</strong><span className={`status-pill ${order.status.toLowerCase().replaceAll(" ", "-")}`}><i />{order.status}</span></div>
+          <p>{order.fulfillment} · Total {money(order.total)}</p>
+          <ul>{order.lines.map((line, index) => <li key={`${line.name}-${index}`}>{line.quantity.toLocaleString("pt-BR")} {line.unit} · {line.name}</li>)}</ul>
+          {order.status === "Recebido" && access && <button className="button-secondary order-cancel-button" type="button" onClick={() => { void cancelOrder(order, access.phone); }} disabled={isCancellingOrder}>{isCancellingOrder ? "Cancelando..." : "Cancelar pedido"}</button>}
+        </article>;
+      })}</div>
+      {savedOrdersNotice && <p className="shop-order-lookup-notice" role="status">{savedOrdersNotice}</p>}
+      {orderAccessStorageNotice && <p className="shop-order-lookup-notice" role="status">{orderAccessStorageNotice}</p>}
+    </section>}
     <section className="shop-catalog" id="catalogo">
       <div className="shop-section-heading"><div><span className="eyebrow">ESCOLHIDOS COM CARINHO</span><h2>Produtos fresquinhos</h2><p>O melhor da feira, esperando por você.</p></div><label className="shop-search"><Icon name="search" size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar produto" /></label></div>
       {categories.length > 1 && <div className="shop-category-list">{categories.map((item) => <button key={item} className={category === item ? "selected" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div>}
