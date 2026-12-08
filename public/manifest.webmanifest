@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Feira da Família",
-  "short_name": "Feira Família",
-  "description": "Peça frutas, verduras e legumes fresquinhos da Feira da Família.",
+  "name": "feirafamilia",
+  "short_name": "feirafamilia",
+  "description": "Peça frutas, verduras e legumes fresquinhos no feirafamilia.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

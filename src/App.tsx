@@ -1004,7 +1004,7 @@ function App() {
       <aside className="sidebar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); navigate("Início"); }}>
           <span className="brand-mark"><Icon name="leaf" size={23} /></span>
-          <span className="brand-copy"><strong>feira<span>delivery</span></strong><small>Painel do lojista</small></span>
+          <span className="brand-copy"><strong>feira<span>familia</span></strong><small>Painel do lojista</small></span>
         </a>
         <div className="store-switcher">
           <div className="store-avatar">{storeInitial(storeSettings.name)}</div>
@@ -1444,7 +1444,7 @@ function StorePage({ deliveryFee, freeDelivery, settings, tenantSlug, onDelivery
     <section className="store-settings-grid">
       <article className="panel store-preview">
         <div className="preview-cover"><span>🌿 Da nossa feira para sua casa</span></div>
-        <div className="preview-info"><div className="preview-logo">{storeInitial(settings.name)}</div><div><h2>{settings.name}</h2><p>{settings.description}</p><span className="store-url">feiradelivery.com.br/{tenantSlug}</span></div></div>
+        <div className="preview-info"><div className="preview-logo">{storeInitial(settings.name)}</div><div><h2>{settings.name}</h2><p>{settings.description}</p><span className="store-url">feirafamilia.com.br/{tenantSlug}</span></div></div>
         <div className="preview-footer"><span><i /> Loja aberta</span><button onClick={onOpenStore}>Abrir loja <Icon name="arrow" size={15} /></button></div>
       </article>
       <article className="panel checklist-panel">
@@ -1640,7 +1640,7 @@ function MorePage({ onNavigate, onToast }: { onNavigate: (page: Page) => void; o
     else onToast("A central de ajuda estará disponível nas próximas etapas.");
   };
 
-  return <><section className="page-title-row"><div><span className="eyebrow">TUDO NO SEU TEMPO</span><h1>Mais opções</h1><p>Ferramentas e ajustes para o dia a dia da sua loja.</p></div></section><section className="more-options">{options.map((option) => <button className="panel more-option" key={option.title} onClick={() => openOption(option.title)}><span className="more-option-icon"><Icon name={option.icon} /></span><span><strong>{option.title}</strong><small>{option.description}</small></span><Icon name="arrow" size={18} /></button>)}</section><div className="more-version">Feira Delivery <span>·</span> Versão inicial</div></>;
+  return <><section className="page-title-row"><div><span className="eyebrow">TUDO NO SEU TEMPO</span><h1>Mais opções</h1><p>Ferramentas e ajustes para o dia a dia da sua loja.</p></div></section><section className="more-options">{options.map((option) => <button className="panel more-option" key={option.title} onClick={() => openOption(option.title)}><span className="more-option-icon"><Icon name={option.icon} /></span><span><strong>{option.title}</strong><small>{option.description}</small></span><Icon name="arrow" size={18} /></button>)}</section><div className="more-version">feirafamilia <span>·</span> Versão inicial</div></>;
 }
 
 export default App;
