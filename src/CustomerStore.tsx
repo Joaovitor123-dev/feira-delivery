@@ -50,6 +50,39 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.leaf}</svg>;
 }
 type CartLine = { productId: number; quantity: number };
+
+function orderSubmissionErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  const code = message.match(/"message"\s*:\s*"([A-Z_]+)"/)?.[1];
+  switch (code) {
+    case "INVALID_CUSTOMER":
+      return "Informe seu nome (até 120 caracteres) para enviar o pedido.";
+    case "INVALID_PHONE":
+      return "Confira o telefone: informe um número com DDD e de 8 a 15 dígitos.";
+    case "INVALID_FULFILLMENT":
+      return "Escolha receber em casa ou retirar no local.";
+    case "INVALID_PAYMENT":
+      return "Escolha uma forma de pagamento disponível.";
+    case "INVALID_ADDRESS":
+      return "Confira o endereço: ele precisa ter entre 5 e 300 caracteres.";
+    case "INVALID_ORDER_LINES":
+    case "INVALID_ORDER_LINE":
+    case "INVALID_ORDER_QUANTITY":
+      return "Revise os itens e as quantidades do pedido.";
+    case "PIX_NOT_CONFIGURED_OR_RECEIPT_MISSING":
+      return "A loja precisa configurar a chave Pix e você deve anexar o comprovante.";
+    case "INVALID_RECEIPT":
+    case "INVALID_RECEIPT_NAME":
+      return "Não foi possível validar o comprovante. Escolha uma imagem menor e tente novamente.";
+    case "PRODUCT_UNAVAILABLE":
+      return "Um produto ficou sem estoque ou indisponível. Atualize a página e revise sua sacola.";
+    case "STORE_UNAVAILABLE":
+      return "A loja está temporariamente indisponível. Tente novamente mais tarde.";
+    default:
+      return "Não foi possível enviar o pedido. Confira seus dados e tente novamente.";
+  }
+}
+
 export type CheckoutDetails = {
   customer: string;
   phone: string;
@@ -235,13 +268,29 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
       return;
     }
     const formData = new FormData(event.currentTarget);
+    const customer = String(formData.get("customer") ?? "");
+    const phone = String(formData.get("phone") ?? "");
+    const address = fulfillment === "Entrega" ? String(formData.get("address") ?? "") : "";
+    if (customer.trim().length < 1 || customer.trim().length > 120) {
+      setNotice("Informe seu nome (até 120 caracteres).");
+      return;
+    }
+    const phoneDigits = phone.replace(/\D/g, "");
+    if (phone.trim().length < 8 || phone.trim().length > 32 || phoneDigits.length < 8 || phoneDigits.length > 15) {
+      setNotice("Confira o telefone: informe um número com DDD e de 8 a 15 dígitos.");
+      return;
+    }
+    if (fulfillment === "Entrega" && (address.trim().length < 5 || address.trim().length > 300)) {
+      setNotice("Confira o endereço: ele precisa ter entre 5 e 300 caracteres.");
+      return;
+    }
     setIsSubmittingOrder(true);
     try {
       const order = await onPlaceOrder({
-        customer: String(formData.get("customer") ?? ""),
-        phone: String(formData.get("phone") ?? ""),
+        customer,
+        phone,
         fulfillment,
-        address: fulfillment === "Entrega" ? String(formData.get("address") ?? "") : "",
+        address,
         payment,
         ...(payment === "Pix" ? { receiptData, receiptName } : {}),
         lines: cart.map((line) => {
@@ -268,7 +317,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
       window.scrollTo(0, 0);
     } catch (error) {
       console.error("O envio do pedido falhou.", error);
-      setNotice("Não foi possível enviar o pedido. Confira seus dados e tente novamente.");
+      setNotice(orderSubmissionErrorMessage(error));
     } finally {
       setIsSubmittingOrder(false);
     }
