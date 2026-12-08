@@ -18,6 +18,7 @@ export type AdminStoreData = {
   products: Product[];
   offers: Offer[];
   orders: Order[];
+  invalidOrders: { displayId: string; reason: string }[];
   expenses: Expense[];
   settings: StoreSettings;
   deliveryFee: number;
@@ -68,11 +69,12 @@ function parseOffer(value: unknown): Offer {
 }
 
 function parseOrder(value: unknown): Order {
+  const displayId = isRecord(value) && typeof value.display_id === "string" ? value.display_id : "sem número";
   if (!isRecord(value) || !Array.isArray(value.order_items)) {
-    throw new Error("O banco retornou um pedido inválido.");
+    throw new Error(`Pedido ${displayId}: os itens não foram retornados como uma lista.`);
   }
   const lines = value.order_items.map((line) => {
-    if (!isRecord(line)) throw new Error("O banco retornou um item de pedido inválido.");
+    if (!isRecord(line)) throw new Error(`Pedido ${displayId}: um item retornado pelo banco é inválido.`);
     return {
       name: line.name,
       quantity: Number(line.quantity),
@@ -102,7 +104,34 @@ function parseOrder(value: unknown): Order {
     ...(typeof value.receipt_name === "string" ? { receiptName: value.receipt_name } : {}),
     lines,
   };
-  if (!isOrder(order)) throw new Error("O banco retornou um pedido inválido.");
+  if (!isOrder(order)) {
+    const invalidFields: string[] = [];
+    if (typeof order.id !== "string") invalidFields.push("identificação");
+    if (typeof order.customer !== "string") invalidFields.push("cliente");
+    if (typeof order.phone !== "string") invalidFields.push("telefone");
+    if (typeof order.time !== "string") invalidFields.push("horário");
+    if (typeof order.createdAt === "string" && Number.isNaN(Date.parse(order.createdAt))) invalidFields.push("data");
+    if (!Number.isFinite(order.items)) invalidFields.push("quantidade");
+    if (!Number.isFinite(order.subtotal)) invalidFields.push("subtotal");
+    if (!Number.isFinite(order.deliveryFee)) invalidFields.push("taxa de entrega");
+    if (!Number.isFinite(order.total)) invalidFields.push("total");
+    if (!["Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído", "Cancelado"].includes(String(order.status))) invalidFields.push("status");
+    if (order.fulfillment !== "Entrega" && order.fulfillment !== "Retirada") invalidFields.push("tipo de entrega");
+    if (typeof order.address !== "string") invalidFields.push("endereço");
+    if (typeof order.payment !== "string") invalidFields.push("pagamento");
+    if (typeof order.receiptData === "string" && !order.receiptData.startsWith("data:image/jpeg;base64,")) invalidFields.push("comprovante");
+    if ("receiptName" in order && typeof order.receiptName !== "string") invalidFields.push("nome do comprovante");
+    if (!lines.every((line) =>
+      typeof line.name === "string"
+      && Number.isFinite(line.quantity)
+      && line.quantity > 0
+      && typeof line.unit === "string"
+      && Number.isFinite(line.unitPrice)
+      && line.unitPrice >= 0,
+    )) invalidFields.push("itens");
+    if (invalidFields.length === 0) invalidFields.push("valores do pedido");
+    throw new Error(`Pedido ${displayId}: campos incompatíveis (${invalidFields.join(", ")}).`);
+  }
   return order;
 }
 
@@ -187,12 +216,26 @@ export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
   if (ordersResult.error) throwQueryError("Não foi possível carregar os pedidos", ordersResult.error);
   if (expensesResult.error) throwQueryError("Não foi possível carregar as despesas", expensesResult.error);
 
+  const orders: Order[] = [];
+  const invalidOrders: AdminStoreData["invalidOrders"] = [];
+  for (const value of ordersResult.data) {
+    try {
+      orders.push(parseOrder(value));
+    } catch (error) {
+      const displayId = isRecord(value) && typeof value.display_id === "string" ? value.display_id : "sem número";
+      const reason = error instanceof Error ? error.message : `Pedido ${displayId}: não foi possível validar os dados.`;
+      console.error("Um pedido inválido foi omitido do painel.", { displayId, reason });
+      invalidOrders.push({ displayId, reason });
+    }
+  }
+
   return {
     storeId: store.id,
     storeSlug: store.slug,
     products: productsResult.data.map(parseProduct),
     offers: offersResult.data.map(parseOffer),
-    orders: ordersResult.data.map(parseOrder),
+    orders,
+    invalidOrders,
     expenses: expensesResult.data.map(parseExpense),
     settings: store.settings,
     deliveryFee: store.deliveryFee,

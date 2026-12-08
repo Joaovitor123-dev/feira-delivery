@@ -173,6 +173,7 @@ function App() {
   const [adminStoreSlug, setAdminStoreSlug] = useState<string | null>(null);
   const [adminDataStatus, setAdminDataStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">(supabase ? "loading" : "ready");
   const [adminDataError, setAdminDataError] = useState("");
+  const [adminDataWarning, setAdminDataWarning] = useState("");
   const [storeCreationError, setStoreCreationError] = useState("");
   const [adminDataReloadKey, setAdminDataReloadKey] = useState(0);
   const [loginEmail, setLoginEmail] = useState("");
@@ -274,6 +275,7 @@ function App() {
     let active = true;
     setAdminDataStatus("loading");
     setAdminDataError("");
+    setAdminDataWarning("");
     void loadAdminStore().then(({ fetchAdminStoreData }) => fetchAdminStoreData()).then((data) => {
       if (!active) return;
       if (!data) {
@@ -287,6 +289,14 @@ function App() {
       setProducts(data.products);
       setOffers(data.offers);
       setOrders(data.orders);
+      if (data.invalidOrders.length > 0) {
+        const invalidOrderDetails = data.invalidOrders.slice(0, 5).map(({ reason }) => reason).join(" ");
+        const remainingCount = data.invalidOrders.length - 5;
+        const remainingNote = remainingCount > 0 ? ` E mais ${remainingCount} pedido(s).` : "";
+        setAdminDataWarning(`Atenção: ${data.invalidOrders.length} pedido(s) não foram carregados. ${invalidOrderDetails}${remainingNote} Os registros continuam no banco e precisam ser corrigidos no Supabase.`);
+      } else {
+        setAdminDataWarning("");
+      }
       setExpenses(data.expenses);
       setStoreSettings(data.settings);
       setDeliveryFee(data.deliveryFee);
@@ -1056,6 +1066,7 @@ function App() {
 
         <div className="page-content">
           {!supabase && <div className="preview-mode-notice" role="status"><strong>Modo de prévia:</strong> painel sem login, disponível para você testar. A proteção será ativada quando configurar o Supabase.</div>}
+          {adminDataWarning && <div className="admin-data-warning" role="alert">{adminDataWarning}</div>}
           {page === "Início" && <Dashboard products={products} orders={orders} onNavigate={navigate} onAdvance={advanceOrder} />}
           {page === "Produtos" && <ProductsPage products={filteredProducts} allProducts={products} category={category} query={query} setCategory={setCategory} setQuery={setQuery} onToggle={toggleProduct} onAdd={openNewProduct} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} isRemote={!!supabase} />}
           {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} onDeleteCompleted={removeCompletedOrders} isRemote={!!supabase} />}
