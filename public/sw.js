@@ -1,4 +1,4 @@
-const CACHE = "feira-delivery-v3";
+const CACHE = "feira-delivery-v4";
 const APP_BASE = self.registration.scope;
 const APP_SHELL = [
   APP_BASE,
@@ -25,6 +25,9 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
+        if (!response.ok) {
+          return caches.match(event.request).then((cached) => cached || caches.match(APP_BASE));
+        }
         const copy = response.clone();
         caches.open(CACHE).then((cache) => cache.put(event.request, copy));
         return response;
