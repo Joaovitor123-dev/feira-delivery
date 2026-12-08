@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   currentProductPrice,
   money,
+  orderDateTimeLabel,
   offerForProduct,
   type Offer,
   type Order,
@@ -121,7 +122,7 @@ export type CheckoutDetails = {
   lines: CartLine[];
 };
 
-export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, panelPath, storeSlug, canTrackOrders, onPlaceOrder, onFindOrder, onCancelOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; panelPath: string; storeSlug: string; canTrackOrders: boolean; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null>; onFindOrder: (displayId: string, phone: string) => Promise<Order | null>; onCancelOrder: (displayId: string, phone: string) => Promise<boolean> }) {
+export function CustomerStore({ products, offers, deliveryFee, freeDelivery, storeSettings, panelPath, storeSlug, canTrackOrders, onPlaceOrder, onFindOrder, onFindOrdersByCustomer, onCancelOrder }: { products: Product[]; offers: Offer[]; deliveryFee: number; freeDelivery: boolean; storeSettings: StoreSettings; panelPath: string; storeSlug: string; canTrackOrders: boolean; onPlaceOrder: (details: CheckoutDetails) => Promise<Order | null>; onFindOrder: (displayId: string, phone: string) => Promise<Order | null>; onFindOrdersByCustomer: (customerName: string, phone: string) => Promise<Order[]>; onCancelOrder: (displayId: string, phone: string) => Promise<boolean> }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todos");
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -137,9 +138,9 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
   const [orderLookupOpen, setOrderLookupOpen] = useState(false);
-  const [lookupOrderId, setLookupOrderId] = useState("");
+  const [lookupCustomer, setLookupCustomer] = useState("");
   const [lookupPhone, setLookupPhone] = useState("");
-  const [trackedOrder, setTrackedOrder] = useState<Order | null>(null);
+  const [trackedOrders, setTrackedOrders] = useState<Order[]>([]);
   const [savedOrderAccess, setSavedOrderAccess] = useState<SavedOrderAccess[]>(() => canTrackOrders ? readSavedOrderAccess(storeSlug) : []);
   const [savedOrders, setSavedOrders] = useState<Order[]>([]);
   const [savedOrdersNotice, setSavedOrdersNotice] = useState("");
@@ -213,7 +214,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
         });
         setSavedOrders(currentOrders);
         setSavedOrderAccess((current) => JSON.stringify(current) === JSON.stringify(retainedAccess) ? current : retainedAccess);
-        setTrackedOrder((current) => current && completedIds.has(current.id) ? null : current);
+        setTrackedOrders((current) => current.filter((order) => !completedIds.has(order.id)));
         setSavedOrdersNotice("");
       } catch (error) {
         console.error("Não foi possível atualizar os pedidos acompanhados.", error);
@@ -306,13 +307,13 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     event.preventDefault();
     if (isLookingUpOrder) return;
     setIsLookingUpOrder(true);
+    setTrackedOrders([]);
     setOrderLookupNotice("");
     try {
-      const order = await onFindOrder(lookupOrderId.trim(), lookupPhone.trim());
-      setTrackedOrder(order?.status === "Concluído" ? null : order);
-      if (order && order.status !== "Concluído") rememberOrder(order, lookupPhone.trim());
-      if (!order) setOrderLookupNotice("Não encontramos um pedido com esses dados. Confira o número e o telefone da compra.");
-      else if (order.status === "Concluído") setOrderLookupNotice("Este pedido já foi concluído e não precisa mais de acompanhamento.");
+      const orders = await onFindOrdersByCustomer(lookupCustomer.trim(), lookupPhone.trim());
+      setTrackedOrders(orders);
+      for (const order of orders) rememberOrder(order, lookupPhone.trim());
+      if (orders.length === 0) setOrderLookupNotice("Não encontramos pedidos com esse nome e telefone. Confira os dados informados na compra.");
     } catch (error) {
       console.error("Não foi possível consultar o pedido.", error);
       setOrderLookupNotice("Não foi possível consultar o pedido agora. Tente novamente.");
@@ -324,23 +325,26 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   const cancelOrder = async (order: Order, phone: string) => {
     if (isCancellingOrder) return;
     const refundNote = order.payment === "Pix" ? " Se você já pagou, combine o reembolso com a loja." : "";
-    if (!window.confirm(`Deseja cancelar o pedido ${order.id}?${refundNote}`)) return;
+    if (!window.confirm(`Deseja cancelar este pedido?${refundNote}`)) return;
     setIsCancellingOrder(true);
     setOrderLookupNotice("");
     try {
       const cancelled = await onCancelOrder(order.id, phone);
       if (cancelled) {
         const cancelledOrder = { ...order, status: "Cancelado" as const };
-        setTrackedOrder((current) => current?.id === order.id ? cancelledOrder : current);
+        setTrackedOrders((current) => current.map((item) => item.id === order.id ? cancelledOrder : item));
         setSavedOrders((current) => current.map((item) => item.id === order.id ? cancelledOrder : item));
         setOrderLookupNotice(order.payment === "Pix"
           ? "Pedido cancelado. Se você já pagou via Pix, fale com a loja para combinar o reembolso."
           : "Pedido cancelado. O status do pedido foi atualizado.");
       } else {
         const latestOrder = await onFindOrder(order.id, phone);
-        setTrackedOrder((current) => current?.id === order.id ? latestOrder?.status === "Concluído" ? null : latestOrder : current);
-        setSavedOrders((current) => latestOrder && latestOrder.status !== "Concluído"
-          ? current.map((item) => item.id === order.id ? latestOrder : item)
+        const refreshedOrder = latestOrder ? { ...latestOrder, customer: order.customer } : null;
+        setTrackedOrders((current) => refreshedOrder
+          ? current.map((item) => item.id === order.id ? refreshedOrder : item)
+          : current.filter((item) => item.id !== order.id));
+        setSavedOrders((current) => refreshedOrder && refreshedOrder.status !== "Concluído"
+          ? current.map((item) => item.id === order.id ? refreshedOrder : item)
           : current.filter((item) => item.id !== order.id));
         if (!latestOrder || latestOrder.status === "Concluído") {
           setSavedOrderAccess((current) => current.filter((item) => item.displayId !== order.id));
@@ -357,10 +361,6 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     } finally {
       setIsCancellingOrder(false);
     }
-  };
-
-  const cancelTrackedOrder = async () => {
-    if (trackedOrder) await cancelOrder(trackedOrder, lookupPhone.trim());
   };
 
   const submitOrder = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -412,9 +412,9 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
         setNotice("Um produto não está mais disponível na quantidade escolhida. Revise seu carrinho.");
         return;
       }
-      setLookupOrderId(order.id);
+      setLookupCustomer(order.customer);
       setLookupPhone(String(formData.get("phone") ?? ""));
-      setTrackedOrder(order);
+      setTrackedOrders([order]);
       if (canTrackOrders) rememberOrder(order, String(formData.get("phone") ?? ""));
       setCompletedOrder(order);
       setCart([]);
@@ -435,31 +435,31 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   if (completedOrder) {
     return <main className="shop-shell shop-success-page">
       <header className="shop-topbar"><div className="shop-brand"><span className="shop-brand-mark"><Icon name="leaf" size={22} /></span><span><strong>{storeSettings.name}</strong><small>{storeSettings.description}</small></span></div></header>
-      <section className="shop-success-card"><span className="success-check">✓</span><span className="eyebrow">PEDIDO {completedOrder.id}</span><h1>Pedido enviado à loja!</h1><p>{storeSettings.name} recebeu seu pedido para {completedOrder.fulfillment.toLocaleLowerCase("pt-BR")}.</p><div className="success-total"><span>Total do pedido</span><strong>{money(completedOrder.total)}</strong></div>{completedOrder.payment === "Pix" && pixKey && <div className="shop-pix-details"><strong>Chave Pix da loja</strong><code>{pixKey}</code><button type="button" className="shop-pix-copy-button" onClick={() => { void copyPixKey(); }}>Copiar chave Pix</button>{pixCopyMessage && <small role="status">{pixCopyMessage}</small>}</div>}{completedOrder.receiptData && <p className="shop-receipt-confirmation">Comprovante Pix anexado ao pedido: {completedOrder.receiptName}</p>}<p className="payment-disclaimer">{completedOrder.payment === "Pix" ? "Faça o pagamento pelo seu banco e combine a confirmação com a loja. Nenhuma cobrança foi processada pelo site." : `Pagamento escolhido: ${completedOrder.payment}. Nenhuma cobrança foi feita online; a loja combinará a confirmação com você.`}</p>{canTrackOrders && <p className="order-access-hint">Guarde o número do pedido. Para consultar ou cancelar depois, use também o telefone informado na compra.</p>}{canTrackOrders && <button className="button-secondary order-track-button" onClick={() => { setCompletedOrder(null); setOrderLookupOpen(true); setOrderLookupNotice(""); }}>Acompanhar pedido</button>}</section>
+      <section className="shop-success-card"><span className="success-check">✓</span><span className="eyebrow">PEDIDO {completedOrder.id}</span><h1>Pedido enviado à loja!</h1><p>{storeSettings.name} recebeu seu pedido para {completedOrder.fulfillment.toLocaleLowerCase("pt-BR")}.</p><div className="success-total"><span>Total do pedido</span><strong>{money(completedOrder.total)}</strong></div>{completedOrder.payment === "Pix" && pixKey && <div className="shop-pix-details"><strong>Chave Pix da loja</strong><code>{pixKey}</code><button type="button" className="shop-pix-copy-button" onClick={() => { void copyPixKey(); }}>Copiar chave Pix</button>{pixCopyMessage && <small role="status">{pixCopyMessage}</small>}</div>}{completedOrder.receiptData && <p className="shop-receipt-confirmation">Comprovante Pix anexado ao pedido: {completedOrder.receiptName}</p>}<p className="payment-disclaimer">{completedOrder.payment === "Pix" ? "Faça o pagamento pelo seu banco e combine a confirmação com a loja. Nenhuma cobrança foi processada pelo site." : `Pagamento escolhido: ${completedOrder.payment}. Nenhuma cobrança foi feita online; a loja combinará a confirmação com você.`}</p>{canTrackOrders && <p className="order-access-hint">Para consultar ou cancelar depois, use o nome completo e o telefone informados na compra.</p>}{canTrackOrders && <button className="button-secondary order-track-button" onClick={() => { setCompletedOrder(null); setOrderLookupOpen(true); setOrderLookupNotice(""); }}>Acompanhar pedido</button>}</section>
     </main>;
   }
 
   return <main className="shop-shell">
     <header className="shop-topbar">
       <div className="shop-brand"><span className="shop-brand-mark"><Icon name="leaf" size={22} /></span><span><strong>{storeSettings.name}</strong><small>{storeSettings.description}</small></span></div>
-      <div className="shop-top-actions">{canTrackOrders && <button className="shop-orders-button" onClick={() => { setOrderLookupOpen((open) => !open); setTrackedOrder(null); setOrderLookupNotice(""); }}>Meus pedidos</button>}<span className="shop-open-label"><i /> {storeSettings.openingHours || "Aberta hoje"}</span><button className="shop-cart-button" onClick={() => { setCartOpen(true); setCheckingOut(false); }}><Icon name="bag" size={18} /> Sacola <b>{cartCount}</b></button></div>
+      <div className="shop-top-actions">{canTrackOrders && <button className="shop-orders-button" onClick={() => { setOrderLookupOpen((open) => !open); setTrackedOrders([]); setOrderLookupNotice(""); }}>Meus pedidos</button>}<span className="shop-open-label"><i /> {storeSettings.openingHours || "Aberta hoje"}</span><button className="shop-cart-button" onClick={() => { setCartOpen(true); setCheckingOut(false); }}><Icon name="bag" size={18} /> Sacola <b>{cartCount}</b></button></div>
     </header>
     {orderLookupOpen && <section className="shop-order-access" aria-label="Consultar pedido">
-      <div className="shop-order-access-heading"><div><span className="eyebrow">SEM PRECISAR ENTRAR NA CONTA</span><h2>Consulte seu pedido</h2><p>Informe o número do pedido e o mesmo telefone usado na compra.</p></div><button type="button" className="close-button" onClick={() => { setOrderLookupOpen(false); setTrackedOrder(null); setOrderLookupNotice(""); }} aria-label="Fechar consulta">×</button></div>
-      <small className="shop-order-access-privacy">Ao consultar, salvamos o número e o telefone neste navegador para manter o acompanhamento. Evite usar aparelhos compartilhados.</small>
+      <div className="shop-order-access-heading"><div><span className="eyebrow">SEM PRECISAR ENTRAR NA CONTA</span><h2>Consulte seu pedido</h2><p>Informe o nome completo e o telefone usados na compra.</p></div><button type="button" className="close-button" onClick={() => { setOrderLookupOpen(false); setTrackedOrders([]); setOrderLookupNotice(""); }} aria-label="Fechar consulta">×</button></div>
+      <small className="shop-order-access-privacy">A consulta mostra somente pedidos com o mesmo nome e telefone. Os pedidos encontrados ficam salvos neste navegador para acompanhamento; evite aparelhos compartilhados.</small>
       <form className="shop-order-lookup-form" onSubmit={findOrder}>
-        <label>Número do pedido<input required disabled={isLookingUpOrder || isCancellingOrder} value={lookupOrderId} onChange={(event) => setLookupOrderId(event.target.value)} placeholder="#A1B2C3D4" autoComplete="off" /></label>
+        <label>Nome completo<input required maxLength={120} disabled={isLookingUpOrder || isCancellingOrder} value={lookupCustomer} onChange={(event) => setLookupCustomer(event.target.value)} placeholder="Nome informado na compra" autoComplete="name" /></label>
         <label>Telefone / WhatsApp da compra<input required disabled={isLookingUpOrder || isCancellingOrder} type="tel" value={lookupPhone} onChange={(event) => setLookupPhone(event.target.value)} placeholder="(00) 00000-0000" autoComplete="tel" /></label>
         <button className="button-primary" type="submit" disabled={isLookingUpOrder || isCancellingOrder}>{isLookingUpOrder ? "Consultando..." : "Consultar pedido"}</button>
       </form>
       {orderLookupNotice && <p className="shop-order-lookup-notice" role="status">{orderLookupNotice}</p>}
-      {trackedOrder && <article className="shop-tracked-order">
-        <div><strong>{trackedOrder.id}</strong><span className={`status-pill ${trackedOrder.status.toLowerCase().replaceAll(" ", "-")}`}><i />{trackedOrder.status}</span></div>
-        <p>{trackedOrder.fulfillment} · Total {money(trackedOrder.total)}</p>
-        <ul>{trackedOrder.lines.map((line, index) => <li key={`${line.name}-${index}`}>{line.quantity.toLocaleString("pt-BR")} {line.unit} · {line.name}</li>)}</ul>
-        {trackedOrder.status === "Recebido" && <button className="button-secondary order-cancel-button" type="button" onClick={() => { void cancelTrackedOrder(); }} disabled={isCancellingOrder}>{isCancellingOrder ? "Cancelando..." : "Cancelar pedido"}</button>}
-        {trackedOrder.status !== "Recebido" && trackedOrder.status !== "Cancelado" && <small>O cancelamento pelo site fica disponível somente enquanto o pedido está como recebido.</small>}
-      </article>}
+      {trackedOrders.map((order) => <article className="shop-tracked-order" key={order.id}>
+        <div><strong>{orderDateTimeLabel(order)}</strong><span className={`status-pill ${order.status.toLowerCase().replaceAll(" ", "-")}`}><i />{order.status}</span></div>
+        <p>{order.customer} · {order.fulfillment} · Total {money(order.total)}</p>
+        <ul>{order.lines.map((line, index) => <li key={`${line.name}-${index}`}>{line.quantity.toLocaleString("pt-BR")} {line.unit} · {line.name}</li>)}</ul>
+        {order.status === "Recebido" && <button className="button-secondary order-cancel-button" type="button" onClick={() => { void cancelOrder(order, order.phone); }} disabled={isCancellingOrder}>{isCancellingOrder ? "Cancelando..." : "Cancelar pedido"}</button>}
+        {order.status !== "Recebido" && order.status !== "Cancelado" && <small>O cancelamento pelo site fica disponível somente enquanto o pedido está como recebido.</small>}
+      </article>)}
     </section>}
     <section className="shop-hero">
       <div className="shop-hero-copy"><span className="eyebrow">DA NOSSA FEIRA PARA SUA CASA</span><h1>Fresquinho de verdade.<br /><span>Com carinho, pertinho.</span></h1><p>Escolha seus favoritos e receba em casa ou retire na feira.</p><a href="#catalogo">Ver produtos <Icon name="arrow" size={16} /></a></div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
-import { cancelPublicOrder as cancelCustomerOrder, createPublicOrder, fetchPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
+import { cancelPublicOrder as cancelCustomerOrder, createPublicOrder, fetchPublicOrder, fetchPublicOrdersByCustomer, fetchPublicStorefront } from "./lib/publicStore";
 import { CustomerStore } from "./CustomerStore";
 import {
   createId,
@@ -875,6 +875,11 @@ function App() {
     return fetchPublicOrder(tenantSlug, displayId, phone);
   }, [tenantSlug]);
 
+  const findCustomerOrders = useCallback(async (customerName: string, phone: string): Promise<Order[]> => {
+    if (!supabase) return [];
+    return fetchPublicOrdersByCustomer(tenantSlug, customerName, phone);
+  }, [tenantSlug]);
+
   const cancelCustomerOrderByBuyer = useCallback(async (displayId: string, phone: string): Promise<boolean> => {
     if (!supabase) return false;
     const cancelled = await cancelCustomerOrder(tenantSlug, displayId, phone);
@@ -986,7 +991,7 @@ function App() {
     if (storefrontStatus === "error") {
       return <main className="shop-shell"><section className="shop-empty" role="alert"><h2>Vitrine indisponível</h2><p>{storefrontError}</p></section></main>;
     }
-    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} storeSlug={tenantSlug} canTrackOrders={Boolean(supabase)} onPlaceOrder={placeOrder} onFindOrder={findCustomerOrder} onCancelOrder={cancelCustomerOrderByBuyer} />;
+    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} storeSlug={tenantSlug} canTrackOrders={Boolean(supabase)} onPlaceOrder={placeOrder} onFindOrder={findCustomerOrder} onFindOrdersByCustomer={findCustomerOrders} onCancelOrder={cancelCustomerOrderByBuyer} />;
   }
 
   if (supabase && !authReady) {

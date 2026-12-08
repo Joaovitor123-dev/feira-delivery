@@ -149,10 +149,24 @@ export async function fetchPublicOrder(storeSlug: string, displayId: string, pho
     p_phone: phone,
   });
   if (data === null) return null;
+  return parsePublicOrder(data, "", phone);
+}
+
+export async function fetchPublicOrdersByCustomer(storeSlug: string, customerName: string, phone: string): Promise<Order[]> {
+  const data = await invokePublicRpc("get_public_orders_by_customer", {
+    p_store_slug: storeSlug,
+    p_customer_name: customerName,
+    p_phone: phone,
+  });
+  if (!Array.isArray(data)) throw new Error("A consulta de pedidos retornou uma resposta inválida.");
+  return data.map((order) => parsePublicOrder(order, customerName, phone));
+}
+
+function parsePublicOrder(data: unknown, customerName: string, phone: string): Order {
   if (!isRecord(data)) throw new Error("O pedido retornado pelo Supabase é inválido.");
   const order = {
     ...data,
-    customer: "",
+    customer: customerName,
     phone,
     address: "",
   };
