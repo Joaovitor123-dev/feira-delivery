@@ -312,12 +312,16 @@ export async function updateOrderStatus(
   displayId: string,
   status: OrderStatus,
 ): Promise<void> {
-  const { error } = await requireSupabase()
+  const { data, error } = await requireSupabase()
     .from("orders")
     .update({ status })
     .eq("store_id", storeId)
-    .eq("display_id", displayId);
+    .eq("display_id", displayId)
+    .neq("status", "Cancelado")
+    .select("id")
+    .maybeSingle();
   if (error) throwQueryError("Não foi possível atualizar o pedido", error);
+  if (!data) throw new Error("Este pedido não pode mais ser atualizado.");
 }
 
 export async function deleteCompletedOrders(storeId: string): Promise<number> {

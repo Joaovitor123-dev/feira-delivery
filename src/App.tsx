@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
-import { createPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
+import { cancelPublicOrder as cancelCustomerOrder, createPublicOrder, fetchPublicOrder, fetchPublicStorefront } from "./lib/publicStore";
 import { CustomerStore } from "./CustomerStore";
 import {
   createId,
@@ -587,12 +587,10 @@ function App() {
     event.preventDefault();
     const price = Number(productPrice.replace(",", "."));
     const stock = Number(productStock);
-    const validStock = productUnit === "kg"
-      ? Number.isInteger(stock * 2) && stock >= 0
-      : Number.isInteger(stock) && stock >= 0;
+    const validStock = Number.isInteger(stock) && stock >= 0;
     if (!productName.trim() || !Number.isFinite(price) || price <= 0 || !validStock) {
       setToast(productUnit === "kg"
-        ? "Informe nome e preço válidos; estoque em kg deve avançar de 0,5 em 0,5."
+        ? "Informe nome, preço e estoque inteiro válidos."
         : "Informe nome, preço e estoque inteiro válidos.");
       return;
     }
@@ -803,7 +801,7 @@ function App() {
 
   const advanceOrder = async (orderId: string) => {
     const currentOrder = orders.find((order) => order.id === orderId);
-    if (!currentOrder) return;
+    if (!currentOrder || currentOrder.status === "Concluído" || currentOrder.status === "Cancelado") return;
     const next: Order["status"] = currentOrder.status === "Recebido"
       ? "Em preparo"
       : currentOrder.status === "Em preparo"
@@ -858,6 +856,26 @@ function App() {
 
   const openCustomerStore = () => {
     window.open(customerStorePath, "_blank", "noopener,noreferrer");
+  };
+
+  const findCustomerOrder = async (displayId: string, phone: string): Promise<Order | null> => {
+    if (!supabase) return null;
+    return fetchPublicOrder(tenantSlug, displayId, phone);
+  };
+
+  const cancelCustomerOrderByBuyer = async (displayId: string, phone: string): Promise<boolean> => {
+    if (!supabase) return false;
+    const cancelled = await cancelCustomerOrder(tenantSlug, displayId, phone);
+    if (cancelled) {
+      try {
+        const storefront = await fetchPublicStorefront(tenantSlug);
+        setProducts(storefront.products);
+        setOffers(storefront.offers);
+      } catch (error) {
+        console.error("O pedido foi cancelado, mas não foi possível atualizar o catálogo.", error);
+      }
+    }
+    return cancelled;
   };
 
   const placeOrder = async (details: {
@@ -956,7 +974,7 @@ function App() {
     if (storefrontStatus === "error") {
       return <main className="shop-shell"><section className="shop-empty" role="alert"><h2>Vitrine indisponível</h2><p>{storefrontError}</p></section></main>;
     }
-    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} onPlaceOrder={placeOrder} />;
+    return <CustomerStore products={products} offers={offers} deliveryFee={deliveryFee} freeDelivery={freeDelivery} storeSettings={storeSettings} panelPath={adminPanelPath(tenantSlug)} canTrackOrders={Boolean(supabase)} onPlaceOrder={placeOrder} onFindOrder={findCustomerOrder} onCancelOrder={cancelCustomerOrderByBuyer} />;
   }
 
   if (supabase && !authReady) {
@@ -1059,7 +1077,7 @@ function App() {
           <div className="modal-heading"><div><span className="eyebrow">CATÁLOGO</span><h2>{editingProduct ? "Editar produto" : "Novo produto"}</h2></div><button type="button" className="close-button" onClick={() => setShowProductForm(false)} aria-label="Fechar">×</button></div>
           <div className="photo-field"><span className="photo-label">Foto do produto</span><div className="photo-picker-row">{productImage ? <img className="photo-preview" src={productImage} alt="Prévia da foto do produto" /> : <span className="photo-placeholder">🖼️</span>}<div className="photo-picker-copy"><strong>{productImage ? "Foto selecionada" : "Escolha uma foto da galeria"}</strong><small>JPG, PNG ou outro formato de imagem</small><label className="photo-picker-button">{productImage ? "Trocar foto" : "Selecionar foto"}<input type="file" accept="image/*" onChange={(event) => { void chooseProductImage(event.target.files?.[0]); event.target.value = ""; }} /></label></div>{productImage && <button className="remove-photo" type="button" onClick={() => setProductImage("")}>Remover</button>}</div></div>
           <label>Nome do produto<input autoFocus value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Ex.: Maçã fuji" /></label>
-          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step={productUnit === "kg" ? "0.5" : "1"} value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
+          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step="1" value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
           <p className="form-note">{supabase ? "O produto será salvo no banco de dados da loja." : "O produto será salvo apenas neste dispositivo nesta versão inicial."}</p>
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowProductForm(false)}>Cancelar</button><button type="submit" className="button-primary">{editingProduct ? "Salvar alterações" : "Adicionar produto"}</button></div>
         </form>
@@ -1178,7 +1196,7 @@ function Dashboard({ products, orders, onNavigate, onAdvance }: { products: Prod
   const now = new Date();
   const today = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" }).format(now);
   const periodLabel = dashboardPeriodOptions.find((option) => option.value === period)?.label ?? "Hoje";
-  const periodOrders = orders.filter((order) => orderMatchesDashboardPeriod(order, period, now));
+  const periodOrders = orders.filter((order) => order.status !== "Cancelado" && orderMatchesDashboardPeriod(order, period, now));
   const sales = periodOrders.reduce((total, order) => total + order.total, 0);
   const bestSellers = rankSoldProducts(periodOrders).slice(0, 3);
   const salesLabel = period === "today" ? "Vendas de hoje"
@@ -1213,7 +1231,7 @@ function Dashboard({ products, orders, onNavigate, onAdvance }: { products: Prod
 function OrderRow({ order, onAdvance }: { order: Order; onAdvance: (id: string) => void }) {
   const [showReceipt, setShowReceipt] = useState(false);
   const statusClass = order.status.toLowerCase().replaceAll(" ", "-");
-  const nextLabel: Record<Order["status"], string> = { Recebido: "Aceitar", "Em preparo": order.fulfillment === "Retirada" ? "Pronto p/ retirada" : "Pronto", "Saiu para entrega": "Concluir", "Pronto para retirada": "Concluir retirada", Concluído: "Concluído" };
+  const nextLabel: Record<Order["status"], string> = { Recebido: "Aceitar", "Em preparo": order.fulfillment === "Retirada" ? "Pronto p/ retirada" : "Pronto", "Saiu para entrega": "Concluir", "Pronto para retirada": "Concluir retirada", Concluído: "Concluído", Cancelado: "Cancelado" };
   return <>
     <div className="order-row">
       <div className="order-number"><strong>{order.id}</strong><small>{orderDateTimeLabel(order)}</small></div>
@@ -1223,7 +1241,7 @@ function OrderRow({ order, onAdvance }: { order: Order; onAdvance: (id: string) 
       </div>
       <strong className="order-total">{money(order.total)}</strong>
       <span className={`status-pill ${statusClass}`}><i />{order.status}</span>
-      <button className="order-action" disabled={order.status === "Concluído"} onClick={() => onAdvance(order.id)}>{nextLabel[order.status]}</button>
+      <button className="order-action" disabled={order.status === "Concluído" || order.status === "Cancelado"} onClick={() => onAdvance(order.id)}>{nextLabel[order.status]}</button>
     </div>
     {showReceipt && order.receiptData && <ReceiptModal order={order} onClose={() => setShowReceipt(false)} />}
   </>;
@@ -1285,13 +1303,13 @@ function ProductsPage({ products, allProducts, category, query, setCategory, set
 
 function OrdersPage({ orders, onAdvance, onDeleteCompleted, isRemote }: { orders: Order[]; onAdvance: (id: string) => void; onDeleteCompleted: () => void; isRemote: boolean }) {
   const [filter, setFilter] = useState("Todos");
-  const filters = ["Todos", "Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído"];
+  const filters = ["Todos", "Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído", "Cancelado"];
   const completedCount = orders.filter((order) => order.status === "Concluído").length;
   const completedLabel = `${completedCount} pedido${completedCount === 1 ? "" : "s"} finalizado${completedCount === 1 ? "" : "s"}`;
   const visible = filter === "Todos" ? orders : orders.filter((order) => order.status === filter);
   return <>
     <section className="page-title-row">
-      <div><span className="eyebrow">ACOMPANHE CADA ETAPA</span><h1>Pedidos <span className="title-count">{orders.filter((order) => order.status !== "Concluído").length}</span></h1><p>Acompanhe e atualize cada pedido da sua loja.</p></div>
+      <div><span className="eyebrow">ACOMPANHE CADA ETAPA</span><h1>Pedidos <span className="title-count">{orders.filter((order) => order.status !== "Concluído" && order.status !== "Cancelado").length}</span></h1><p>Acompanhe e atualize cada pedido da sua loja.</p></div>
       <div className="orders-page-actions">
         {completedCount > 0 && <button type="button" className="button-secondary delete-completed-orders-button" onClick={onDeleteCompleted} aria-label={`Apagar ${completedLabel}`}>
           <Icon name="trash" size={15} /> Apagar finalizados ({completedCount})
@@ -1306,7 +1324,7 @@ function OrdersPage({ orders, onAdvance, onDeleteCompleted, isRemote }: { orders
         <div className="order-card-top"><div><strong>{order.id}</strong><span>{orderDateTimeLabel(order)}</span></div><span className={`status-pill ${order.status.toLowerCase().replaceAll(" ", "-")}`}><i />{order.status}</span></div>
         <div className="order-card-customer"><span className="customer-avatar">{order.customer.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><div><strong>{order.customer}</strong><small>{order.phone} · {order.fulfillment}</small></div><strong className="order-total">{money(order.total)}</strong></div>
         <div className="order-details"><strong>Itens do pedido</strong>{order.lines.map((line, index) => <span key={`${line.name}-${index}`}>{line.quantity.toLocaleString("pt-BR")} {line.unit} · {line.name} <b>{money(line.quantity * line.unitPrice)}</b></span>)}<span>Subtotal <b>{money(order.subtotal)}</b></span>{order.fulfillment === "Entrega" && <span>Entrega <b>{money(order.deliveryFee)}</b></span>}{order.fulfillment === "Entrega" && <p><strong>Endereço:</strong> {order.address}</p>}<p><strong>Pagamento:</strong> {order.payment}</p>{order.receiptData && <p className="order-receipt"><strong>Comprovante Pix:</strong> <ReceiptViewer order={order} className="receipt-view-button" /></p>}</div>
-        <button className="order-card-action" disabled={order.status === "Concluído"} onClick={() => onAdvance(order.id)}>{order.status === "Recebido" ? "Aceitar pedido" : order.status === "Em preparo" ? order.fulfillment === "Retirada" ? "Pronto para retirada" : "Marcar como pronto" : order.status === "Saiu para entrega" || order.status === "Pronto para retirada" ? order.fulfillment === "Retirada" ? "Concluir retirada" : "Concluir pedido" : "Pedido concluído"}{order.status !== "Concluído" && <Icon name="arrow" size={16} />}</button>
+        <button className="order-card-action" disabled={order.status === "Concluído" || order.status === "Cancelado"} onClick={() => onAdvance(order.id)}>{order.status === "Recebido" ? "Aceitar pedido" : order.status === "Em preparo" ? order.fulfillment === "Retirada" ? "Pronto para retirada" : "Marcar como pronto" : order.status === "Saiu para entrega" || order.status === "Pronto para retirada" ? order.fulfillment === "Retirada" ? "Concluir retirada" : "Concluir pedido" : order.status === "Cancelado" ? "Pedido cancelado" : "Pedido concluído"}{order.status !== "Concluído" && order.status !== "Cancelado" && <Icon name="arrow" size={16} />}</button>
       </article>)}
     </section>
   </>;
@@ -1560,11 +1578,12 @@ function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast,
 }
 
 function ReportsPage({ orders, isRemote }: { orders: Order[]; isRemote: boolean }) {
-  const sales = orders.reduce((total, order) => total + order.total, 0);
-  const itemCount = orders.reduce((total, order) => total + order.lines.reduce((items, line) => items + line.quantity, 0), 0);
-  const averageTicket = orders.length ? sales / orders.length : 0;
-  const rankedProducts = rankSoldProducts(orders);
-  const statuses: Order["status"][] = ["Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído"];
+  const salesOrders = orders.filter((order) => order.status !== "Cancelado");
+  const sales = salesOrders.reduce((total, order) => total + order.total, 0);
+  const itemCount = salesOrders.reduce((total, order) => total + order.lines.reduce((items, line) => items + line.quantity, 0), 0);
+  const averageTicket = salesOrders.length ? sales / salesOrders.length : 0;
+  const rankedProducts = rankSoldProducts(salesOrders);
+  const statuses: Order["status"][] = ["Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído", "Cancelado"];
 
   return <>
     <section className="page-title-row">
@@ -1572,7 +1591,7 @@ function ReportsPage({ orders, isRemote }: { orders: Order[]; isRemote: boolean 
     </section>
     <section className="kpi-grid report-kpi-grid">
       <article className="kpi-card"><div className="kpi-top"><span>Vendas registradas</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(sales)}</strong><div className="kpi-foot"><span>Todos os pedidos</span></div></article>
-      <article className="kpi-card"><div className="kpi-top"><span>Pedidos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{orders.length}</strong><div className="kpi-foot"><span>{isRemote ? "Pedidos da loja" : "Registrados no dispositivo"}</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Pedidos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{salesOrders.length}</strong><div className="kpi-foot"><span>{isRemote ? "Pedidos não cancelados" : "Registrados no dispositivo"}</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Ticket médio</span><span className="kpi-icon peach"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(averageTicket)}</strong><div className="kpi-foot"><span>Vendas ÷ pedidos</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Itens vendidos</span><span className="kpi-icon blue"><Icon name="box" size={18} /></span></div><strong className="kpi-value">{itemCount.toLocaleString("pt-BR")}</strong><div className="kpi-foot"><span>Quantidade total</span></div></article>
     </section>

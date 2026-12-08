@@ -11,7 +11,7 @@ export type Product = {
   image?: string;
 };
 
-export type OrderStatus = "Recebido" | "Em preparo" | "Saiu para entrega" | "Pronto para retirada" | "Concluído";
+export type OrderStatus = "Recebido" | "Em preparo" | "Saiu para entrega" | "Pronto para retirada" | "Concluído" | "Cancelado";
 export type Fulfillment = "Entrega" | "Retirada";
 
 export type Order = {
@@ -214,7 +214,7 @@ export function isOrder(value: unknown): value is Order {
     && typeof value.total === "number"
     && Number.isFinite(value.total)
     && "status" in value
-    && (value.status === "Recebido" || value.status === "Em preparo" || value.status === "Saiu para entrega" || value.status === "Pronto para retirada" || value.status === "Concluído")
+    && (value.status === "Recebido" || value.status === "Em preparo" || value.status === "Saiu para entrega" || value.status === "Pronto para retirada" || value.status === "Concluído" || value.status === "Cancelado")
     && "fulfillment" in value
     && (value.fulfillment === "Entrega" || value.fulfillment === "Retirada")
     && "address" in value

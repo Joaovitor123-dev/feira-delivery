@@ -141,3 +141,31 @@ export async function createPublicOrder(storeSlug: string, details: PublicOrderD
   if (!isOrder(normalizedOrder)) throw new Error("O pedido foi criado, mas a confirmação retornou dados inválidos.");
   return normalizedOrder;
 }
+
+export async function fetchPublicOrder(storeSlug: string, displayId: string, phone: string): Promise<Order | null> {
+  const data = await invokePublicRpc("get_public_order", {
+    p_store_slug: storeSlug,
+    p_display_id: displayId,
+    p_phone: phone,
+  });
+  if (data === null) return null;
+  if (!isRecord(data)) throw new Error("O pedido retornado pelo Supabase é inválido.");
+  const order = {
+    ...data,
+    customer: "",
+    phone,
+    address: "",
+  };
+  if (!isOrder(order)) throw new Error("O pedido retornado pelo Supabase é inválido.");
+  return order;
+}
+
+export async function cancelPublicOrder(storeSlug: string, displayId: string, phone: string): Promise<boolean> {
+  const data = await invokePublicRpc("cancel_public_order", {
+    p_store_slug: storeSlug,
+    p_display_id: displayId,
+    p_phone: phone,
+  });
+  if (typeof data !== "boolean") throw new Error("A resposta do cancelamento do pedido é inválida.");
+  return data;
+}
