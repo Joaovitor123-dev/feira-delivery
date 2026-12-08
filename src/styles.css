@@ -235,8 +235,8 @@ h1, h2, h3, p { margin-top: 0; }
 .order-filters { margin: -4px 0 16px; }
 .live-indicator { display: flex; align-items: center; gap: 7px; color: #69766d; font-size: 10px; }
 .orders-page-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
-.delete-completed-orders-button { border-color: #eed4d1; color: #aa4b43; }
-.delete-completed-orders-button:hover { border-color: #e6c0bc; background: #fff7f6; }
+.delete-completed-orders-button, .delete-cancelled-orders-button { border-color: #eed4d1; color: #aa4b43; }
+.delete-completed-orders-button:hover, .delete-cancelled-orders-button:hover { border-color: #e6c0bc; background: #fff7f6; }
 .offer-hero { position: relative; overflow: hidden; display: flex; align-items: center; min-height: 220px; padding: 27px 36px; border-radius: 13px; background: #f3eddf; }
 .offer-emoji { width: 150px; height: 150px; display: grid; place-items: center; flex: 0 0 150px; border-radius: 50%; background: #e9dfc8; font-size: 66px; margin-right: 28px; }
 .offer-hero h2 { color: #574e36; font: 700 24px/1.25 Manrope, sans-serif; margin: 8px 0; }
@@ -491,7 +491,7 @@ h1, h2, h3, p { margin-top: 0; }
   .mobile-nav button > i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #e99e68; top: 6px; left: calc(50% + 9px); }
   .page-title-row { align-items: center; }
   .orders-page-actions { flex-direction: column; align-items: flex-end; gap: 7px; }
-  .delete-completed-orders-button { padding: 8px 9px; font-size: 9px; }
+  .delete-completed-orders-button, .delete-cancelled-orders-button { padding: 8px 9px; font-size: 9px; }
   .product-toolbar { display: grid; gap: 9px; }
   .search-field { max-width: none; width: 100%; height: 38px; }
   .filter-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }

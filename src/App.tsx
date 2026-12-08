@@ -835,32 +835,34 @@ function App() {
     setToast("Status do pedido atualizado.");
   };
 
-  const removeCompletedOrders = async () => {
-    const completedCount = orders.filter((order) => order.status === "Concluído").length;
-    if (completedCount === 0) return;
-    const completedLabel = `${completedCount} pedido${completedCount === 1 ? "" : "s"} finalizado${completedCount === 1 ? "" : "s"}`;
-    if (!window.confirm(`Apagar ${completedLabel}? Os pedidos e os itens associados serão removidos permanentemente e deixarão de aparecer nos relatórios.`)) return;
+  const removeOrdersByStatus = async (status: "Concluído" | "Cancelado") => {
+    const orderCount = orders.filter((order) => order.status === status).length;
+    if (orderCount === 0) return;
+    const statusLabel = status === "Concluído" ? "finalizado" : "cancelado";
+    const orderLabel = `${orderCount} pedido${orderCount === 1 ? "" : "s"} ${statusLabel}${orderCount === 1 ? "" : "s"}`;
+    const customerVisibilityNote = status === "Cancelado" ? " e não poderão mais ser consultados pelos clientes" : "";
+    if (!window.confirm(`Apagar ${orderLabel}? Os pedidos e os itens associados serão removidos permanentemente e deixarão de aparecer nos relatórios${customerVisibilityNote}.`)) return;
 
-    let deletedCount = completedCount;
+    let deletedCount = orderCount;
     if (supabase) {
       if (!adminStoreId) {
         setToast("A loja ainda não foi carregada.");
         return;
       }
       try {
-        const { deleteCompletedOrders } = await loadAdminStore();
-        deletedCount = await deleteCompletedOrders(adminStoreId);
+        const { deleteOrdersByStatus } = await loadAdminStore();
+        deletedCount = await deleteOrdersByStatus(adminStoreId, status);
       } catch (error) {
-        console.error("Não foi possível excluir os pedidos finalizados.", error);
-        setToast("Não foi possível excluir os pedidos finalizados.");
+        console.error(`Não foi possível excluir os pedidos ${statusLabel}s.`, error);
+        setToast(`Não foi possível excluir os pedidos ${statusLabel}s.`);
         return;
       }
     }
 
-    setOrders((current) => current.filter((order) => order.status !== "Concluído"));
-    const deletedLabel = `${deletedCount} pedido${deletedCount === 1 ? "" : "s"} finalizado${deletedCount === 1 ? "" : "s"}`;
+    setOrders((current) => current.filter((order) => order.status !== status));
+    const deletedLabel = `${deletedCount} pedido${deletedCount === 1 ? "" : "s"} ${statusLabel}${deletedCount === 1 ? "" : "s"}`;
     setToast(deletedCount === 0
-      ? "Nenhum pedido finalizado foi encontrado."
+      ? `Nenhum pedido ${statusLabel} foi encontrado.`
       : `${deletedLabel} excluído${deletedCount === 1 ? "" : "s"}.`);
   };
 
@@ -1069,7 +1071,7 @@ function App() {
           {adminDataWarning && <div className="admin-data-warning" role="alert">{adminDataWarning}</div>}
           {page === "Início" && <Dashboard products={products} orders={orders} onNavigate={navigate} onAdvance={advanceOrder} />}
           {page === "Produtos" && <ProductsPage products={filteredProducts} allProducts={products} category={category} query={query} setCategory={setCategory} setQuery={setQuery} onToggle={toggleProduct} onAdd={openNewProduct} onEdit={openEditProduct} onDuplicate={duplicateProduct} onDelete={deleteProduct} isRemote={!!supabase} />}
-          {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} onDeleteCompleted={removeCompletedOrders} isRemote={!!supabase} />}
+          {page === "Pedidos" && <OrdersPage orders={orders} onAdvance={advanceOrder} onDeleteOrders={(status) => { void removeOrdersByStatus(status); }} isRemote={!!supabase} />}
           {page === "Ofertas" && <OffersPage products={products} offers={offers} onSave={saveOffer} onToggle={toggleOffer} onDelete={deleteOffer} onNavigate={navigate} onToast={setToast} />}
           {page === "Minha loja" && <StorePage deliveryFee={deliveryFee} freeDelivery={freeDelivery} settings={storeSettings} tenantSlug={activeStoreSlug} onDeliveryFeeChange={setDeliveryFee} onFreeDeliveryChange={setFreeDelivery} onOpenStore={openCustomerStore} onSaveSettings={saveStoreSettings} onToast={setToast} />}
           {page === "Mais" && <MorePage onNavigate={navigate} onToast={setToast} />}
@@ -1312,18 +1314,23 @@ function ProductsPage({ products, allProducts, category, query, setCategory, set
   </>;
 }
 
-function OrdersPage({ orders, onAdvance, onDeleteCompleted, isRemote }: { orders: Order[]; onAdvance: (id: string) => void; onDeleteCompleted: () => void; isRemote: boolean }) {
+function OrdersPage({ orders, onAdvance, onDeleteOrders, isRemote }: { orders: Order[]; onAdvance: (id: string) => void; onDeleteOrders: (status: "Concluído" | "Cancelado") => void; isRemote: boolean }) {
   const [filter, setFilter] = useState("Todos");
   const filters = ["Todos", "Recebido", "Em preparo", "Saiu para entrega", "Pronto para retirada", "Concluído", "Cancelado"];
   const completedCount = orders.filter((order) => order.status === "Concluído").length;
+  const cancelledCount = orders.filter((order) => order.status === "Cancelado").length;
   const completedLabel = `${completedCount} pedido${completedCount === 1 ? "" : "s"} finalizado${completedCount === 1 ? "" : "s"}`;
+  const cancelledLabel = `${cancelledCount} pedido${cancelledCount === 1 ? "" : "s"} cancelado${cancelledCount === 1 ? "" : "s"}`;
   const visible = filter === "Todos" ? orders : orders.filter((order) => order.status === filter);
   return <>
     <section className="page-title-row">
       <div><span className="eyebrow">ACOMPANHE CADA ETAPA</span><h1>Pedidos <span className="title-count">{orders.filter((order) => order.status !== "Concluído" && order.status !== "Cancelado").length}</span></h1><p>Acompanhe e atualize cada pedido da sua loja.</p></div>
       <div className="orders-page-actions">
-        {completedCount > 0 && <button type="button" className="button-secondary delete-completed-orders-button" onClick={onDeleteCompleted} aria-label={`Apagar ${completedLabel}`}>
+        {completedCount > 0 && <button type="button" className="button-secondary delete-completed-orders-button" onClick={() => onDeleteOrders("Concluído")} aria-label={`Apagar ${completedLabel}`}>
           <Icon name="trash" size={15} /> Apagar finalizados ({completedCount})
+        </button>}
+        {cancelledCount > 0 && <button type="button" className="button-secondary delete-cancelled-orders-button" onClick={() => onDeleteOrders("Cancelado")} aria-label={`Apagar ${cancelledLabel}`}>
+          <Icon name="trash" size={15} /> Apagar cancelados ({cancelledCount})
         </button>}
         {orders.length > 0 && <span className="live-indicator"><i /> {isRemote ? "Supabase" : "Atualização local"}</span>}
       </div>

@@ -367,13 +367,13 @@ export async function updateOrderStatus(
   if (!data) throw new Error("Este pedido não pode mais ser atualizado.");
 }
 
-export async function deleteCompletedOrders(storeId: string): Promise<number> {
+export async function deleteOrdersByStatus(storeId: string, status: "Concluído" | "Cancelado"): Promise<number> {
   const { count, error } = await requireSupabase()
     .from("orders")
     .delete({ count: "exact" })
     .eq("store_id", storeId)
-    .eq("status", "Concluído");
-  if (error) throwQueryError("Não foi possível excluir os pedidos finalizados", error);
+    .eq("status", status);
+  if (error) throwQueryError(`Não foi possível excluir os pedidos ${status === "Concluído" ? "finalizados" : "cancelados"}`, error);
   return count ?? 0;
 }
 
