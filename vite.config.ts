@@ -1,10 +1,15 @@
 import { copyFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig(({ mode }) => ({
-  base: mode.startsWith("pages") ? "/feira-delivery/" : "/",
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const pagesBase = env.VITE_SITE_BASE?.trim() || "/feira-delivery/";
+  const siteUrl = env.VITE_SITE_URL?.trim() || "https://joaovitor123-dev.github.io/feira-delivery/";
+
+  return {
+  base: mode.startsWith("pages") ? pagesBase : "/",
   resolve: {
     alias: mode === "pages"
       ? [{
@@ -26,7 +31,6 @@ export default defineConfig(({ mode }) => ({
         const description = isSupabaseBuild
           ? "Peça frutas, verduras e legumes fresquinhos da Feira da Família. Entrega em casa ou retirada na feira."
           : "A Feira da Família está preparando sua vitrine online. Em breve você poderá conhecer nossa loja.";
-        const siteUrl = "https://joaovitor123-dev.github.io/feira-delivery/";
         const page = html
           .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
           .replace(
@@ -49,4 +53,5 @@ export default defineConfig(({ mode }) => ({
       },
     },
   ],
-}));
+  };
+});
