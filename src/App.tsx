@@ -32,7 +32,8 @@ import {
   storefrontPath,
   tenantStorageKey,
   type Expense,
-  type ExpenseCategory,
+  type FinanceSettings,
+  type FinancialTransaction,
   type Offer,
   type Order,
   type Product,
@@ -184,6 +185,8 @@ function App() {
   const [products, setProducts] = useState<Product[]>(() => readProducts(tenantSlug));
   const [orders, setOrders] = useState<Order[]>(() => readOrders(tenantSlug));
   const [expenses, setExpenses] = useState<Expense[]>(() => readExpenses(tenantSlug));
+  const [financialTransactions, setFinancialTransactions] = useState<FinancialTransaction[]>([]);
+  const [financeSettings, setFinanceSettings] = useState<FinanceSettings>({ pixFeePercent: 0, cashFeePercent: 0, cardFeePercent: 0, deliveryCost: 0 });
   const [offers, setOffers] = useState<Offer[]>(() => readOffers(tenantSlug));
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => readStoreSettings(tenantSlug));
   const [deliveryFee, setDeliveryFee] = useState(() => readDeliveryFee(tenantSlug));
@@ -194,6 +197,7 @@ function App() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productName, setProductName] = useState("");
   const [productPrice, setProductPrice] = useState("");
+  const [productCostPrice, setProductCostPrice] = useState("");
   const [productUnit, setProductUnit] = useState("kg");
   const [productCategory, setProductCategory] = useState("Frutas");
   const [productStock, setProductStock] = useState("0");
@@ -298,6 +302,8 @@ function App() {
         setAdminDataWarning("");
       }
       setExpenses(data.expenses);
+      setFinancialTransactions(data.transactions);
+      setFinanceSettings(data.financeSettings);
       setStoreSettings(data.settings);
       setDeliveryFee(data.deliveryFee);
       setFreeDelivery(data.freeDelivery);
@@ -556,6 +562,7 @@ function App() {
     setEditingProduct(null);
     setProductName("");
     setProductPrice("");
+    setProductCostPrice("");
     setProductUnit("kg");
     setProductCategory("Frutas");
     setProductStock("0");
@@ -567,6 +574,7 @@ function App() {
     setEditingProduct(product);
     setProductName(product.name);
     setProductPrice(String(product.price).replace(".", ","));
+    setProductCostPrice(product.costPrice === null || product.costPrice === undefined ? "" : String(product.costPrice).replace(".", ","));
     setProductUnit(product.unit);
     setProductCategory(product.category);
     setProductStock(String(product.stock));
@@ -596,18 +604,21 @@ function App() {
   const addProduct = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const price = Number(productPrice.replace(",", "."));
+    const costPrice = productCostPrice.trim() ? Number(productCostPrice.replace(",", ".")) : null;
     const stock = Number(productStock);
     const validStock = Number.isInteger(stock) && stock >= 0;
-    if (!productName.trim() || !Number.isFinite(price) || price <= 0 || !validStock) {
+    if (!productName.trim() || !Number.isFinite(price) || price <= 0 || !validStock
+      || (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0))) {
       setToast(productUnit === "kg"
-        ? "Informe nome, preço e estoque inteiro válidos."
-        : "Informe nome, preço e estoque inteiro válidos.");
+        ? "Informe nome, preço, custo e estoque válidos."
+        : "Informe nome, preço, custo e estoque válidos.");
       return;
     }
     const details = {
       name: productName.trim(),
       category: productCategory,
       price,
+      costPrice,
       unit: productUnit,
       stock,
       available: stock > 0 && (editingProduct?.available ?? true),
@@ -640,6 +651,7 @@ function App() {
     setProducts((current) => [product, ...current]);
     setProductName("");
     setProductPrice("");
+    setProductCostPrice("");
     setProductStock("0");
     setProductImage("");
     setShowProductForm(false);
@@ -658,6 +670,7 @@ function App() {
           name: `${product.name} (cópia)`,
           category: product.category,
           price: product.price,
+          costPrice: product.costPrice ?? null,
           unit: product.unit,
           stock: 0,
           available: false,
@@ -787,6 +800,18 @@ function App() {
       expense = { ...details, id: createId() };
     }
     setExpenses((current) => [expense, ...current]);
+    if (supabase) setAdminDataReloadKey((current) => current + 1);
+    if (!supabase && expense.status === "paid") {
+      setFinancialTransactions((current) => [{
+        id: createId(),
+        kind: "expense",
+        source: "expense",
+        description: expense.description,
+        amount: -expense.amount,
+        occurredOn: expense.date,
+        paymentMethod: null,
+      }, ...current]);
+    }
     setToast("Despesa registrada.");
   };
 
@@ -805,8 +830,179 @@ function App() {
         return;
       }
     }
+    if (!supabase) {
+      const deleted = expenses.find((expense) => expense.id === expenseId);
+      if (deleted?.status === "paid") {
+        setFinancialTransactions((current) => [{
+          id: createId(),
+          kind: "adjustment",
+          source: "expense",
+          description: `Estorno: ${deleted.description}`,
+          amount: deleted.amount,
+          occurredOn: localDateValue(),
+          paymentMethod: null,
+        }, ...current]);
+      }
+    }
     setExpenses((current) => current.filter((expense) => expense.id !== expenseId));
+    if (supabase) setAdminDataReloadKey((current) => current + 1);
     setToast("Despesa removida.");
+  };
+
+  const updateExpenseRecord = async (expense: Expense) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { updateExpense } = await loadAdminStore();
+        const updated = await updateExpense(adminStoreId, expense);
+        setExpenses((current) => current.map((item) => item.id === updated.id ? updated : item));
+        setAdminDataReloadKey((current) => current + 1);
+        setToast("Despesa atualizada.");
+      } catch (error) {
+        console.error("Não foi possível atualizar a despesa.", error);
+        setToast("Não foi possível atualizar a despesa.");
+      }
+      return;
+    }
+    const previous = expenses.find((item) => item.id === expense.id);
+    if (previous) {
+      const oldCashImpact = previous.status === "paid" ? -previous.amount : 0;
+      const newCashImpact = expense.status === "paid" ? -expense.amount : 0;
+      const adjustment = newCashImpact - oldCashImpact;
+      if (adjustment !== 0) {
+        setFinancialTransactions((current) => [{
+          id: createId(),
+          kind: previous.status === "paid" ? "adjustment" : "expense",
+          source: "expense",
+          description: previous.status === "paid" ? `Ajuste: ${expense.description}` : expense.description,
+          amount: adjustment,
+          occurredOn: localDateValue(),
+          paymentMethod: null,
+        }, ...current]);
+      }
+    }
+    setExpenses((current) => current.map((item) => item.id === expense.id ? expense : item));
+    setToast("Despesa atualizada neste dispositivo.");
+  };
+
+  const confirmPayment = async (databaseOrderId: string) => {
+    const order = orders.find((item) => item.databaseId === databaseOrderId || item.id === databaseOrderId);
+    if (!order) return;
+    if (supabase) {
+      if (!order.databaseId) {
+        setToast("Não foi possível identificar o pedido no banco de dados.");
+        return;
+      }
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { confirmOrderPayment } = await loadAdminStore();
+        const confirmed = await confirmOrderPayment(adminStoreId, order.databaseId);
+        if (!confirmed) {
+          setToast("O pedido já foi pago ou foi cancelado.");
+          return;
+        }
+        setToast("Pagamento confirmado.");
+        setAdminDataReloadKey((current) => current + 1);
+      } catch (error) {
+        console.error("Não foi possível confirmar o pagamento do pedido.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível confirmar o pagamento.");
+      }
+      return;
+    }
+    const paidAt = new Date().toISOString();
+    setOrders((current) => current.map((item) => item.id === order.id ? { ...item, paidAt } : item));
+    setFinancialTransactions((current) => [{
+      id: createId(),
+      kind: "income",
+      source: "order",
+      description: `Recebimento do pedido ${order.id}`,
+      amount: order.total,
+      occurredOn: localDateValue(),
+      paymentMethod: order.payment,
+    }, ...current]);
+  };
+
+  const addManualMovement = async (movement: { kind: "income" | "expense"; description: string; amount: number; occurredOn: string; paymentMethod: string }) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { createFinancialMovement } = await loadAdminStore();
+        const transaction = await createFinancialMovement(adminStoreId, movement);
+        setFinancialTransactions((current) => [transaction, ...current]);
+        setToast("Movimentação registrada.");
+      } catch (error) {
+        console.error("Não foi possível registrar a movimentação financeira.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível registrar a movimentação.");
+      }
+      return;
+    }
+    setFinancialTransactions((current) => [{
+      id: createId(),
+      kind: movement.kind,
+      source: "manual",
+      description: movement.description,
+      amount: movement.kind === "income" ? movement.amount : -movement.amount,
+      occurredOn: movement.occurredOn,
+      paymentMethod: movement.paymentMethod,
+    }, ...current]);
+    setToast("Movimentação registrada neste dispositivo.");
+  };
+
+  const clearManualCashflow = async () => {
+    const manualCount = financialTransactions.filter((transaction) => transaction.source === "manual").length;
+    if (manualCount === 0) {
+      setToast("Não há movimentações manuais para apagar.");
+      return;
+    }
+    if (!window.confirm(`Apagar ${manualCount} movimentação(ões) manual(is) do fluxo de caixa? Pedidos, despesas e o histórico auditável serão preservados.`)) return;
+
+    let clearedCount = manualCount;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { clearManualFinancialTransactions } = await loadAdminStore();
+        clearedCount = await clearManualFinancialTransactions(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível apagar as movimentações manuais do fluxo de caixa.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar as movimentações manuais.");
+        return;
+      }
+    }
+    setFinancialTransactions((current) => current.filter((transaction) => transaction.source !== "manual"));
+    setToast(clearedCount === 0
+      ? "As movimentações manuais já haviam sido apagadas."
+      : `${clearedCount} movimentação(ões) manual(is) removida(s) do fluxo. O histórico foi preservado.`);
+  };
+
+  const saveFinanceSettingsHandler = async (settings: FinanceSettings) => {
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { saveFinanceSettings } = await loadAdminStore();
+        await saveFinanceSettings(adminStoreId, settings);
+      } catch (error) {
+        console.error("Não foi possível salvar as configurações financeiras.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível salvar as configurações financeiras.");
+        return;
+      }
+    }
+    setFinanceSettings(settings);
+    setToast("Configurações financeiras salvas.");
   };
 
   const advanceOrder = async (orderId: string) => {
@@ -1081,7 +1277,22 @@ function App() {
           {page === "Minha loja" && <StorePage deliveryFee={deliveryFee} freeDelivery={freeDelivery} settings={storeSettings} tenantSlug={activeStoreSlug} onDeliveryFeeChange={setDeliveryFee} onFreeDeliveryChange={setFreeDelivery} onOpenStore={openCustomerStore} onSaveSettings={saveStoreSettings} onToast={setToast} />}
           {page === "Mais" && <MorePage onNavigate={navigate} onToast={setToast} />}
           {page === "Relatórios" && <ReportsPage orders={orders} isRemote={!!supabase} />}
-          {page === "Financeiro" && <FinancePage orders={orders} expenses={expenses} onAddExpense={addExpense} onDeleteExpense={deleteExpense} onToast={setToast} isRemote={!!supabase} />}
+          {page === "Financeiro" && <FinancePage
+            orders={orders}
+            expenses={expenses}
+            transactions={financialTransactions}
+            financeSettings={financeSettings}
+            products={products}
+            onAddExpense={addExpense}
+            onUpdateExpense={updateExpenseRecord}
+            onDeleteExpense={deleteExpense}
+            onConfirmPayment={confirmPayment}
+            onAddMovement={addManualMovement}
+            onClearManualTransactions={clearManualCashflow}
+            onSaveFinanceSettings={saveFinanceSettingsHandler}
+            onToast={setToast}
+            isRemote={!!supabase}
+          />}
           {page === "Configurações" && <SettingsPage settings={storeSettings} onSave={saveStoreSettings} isRemote={!!supabase} />}
         </div>
       </main>
@@ -1095,7 +1306,7 @@ function App() {
           <div className="modal-heading"><div><span className="eyebrow">CATÁLOGO</span><h2>{editingProduct ? "Editar produto" : "Novo produto"}</h2></div><button type="button" className="close-button" onClick={() => setShowProductForm(false)} aria-label="Fechar">×</button></div>
           <div className="photo-field"><span className="photo-label">Foto do produto</span><div className="photo-picker-row">{productImage ? <img className="photo-preview" src={productImage} alt="Prévia da foto do produto" /> : <span className="photo-placeholder">🖼️</span>}<div className="photo-picker-copy"><strong>{productImage ? "Foto selecionada" : "Escolha uma foto da galeria"}</strong><small>JPG, PNG ou outro formato de imagem</small><label className="photo-picker-button">{productImage ? "Trocar foto" : "Selecionar foto"}<input type="file" accept="image/*" onChange={(event) => { void chooseProductImage(event.target.files?.[0]); event.target.value = ""; }} /></label></div>{productImage && <button className="remove-photo" type="button" onClick={() => setProductImage("")}>Remover</button>}</div></div>
           <label>Nome do produto<input autoFocus value={productName} onChange={(event) => setProductName(event.target.value)} placeholder="Ex.: Maçã fuji" /></label>
-          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step="1" value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
+          <div className="form-grid"><label>Preço<input inputMode="decimal" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} placeholder="0,00" /></label><label>Custo unitário (R$)<input inputMode="decimal" value={productCostPrice} onChange={(event) => setProductCostPrice(event.target.value)} placeholder="Opcional" /></label><label>Unidade<select value={productUnit} onChange={(event) => setProductUnit(event.target.value)}><option>kg</option><option>gramas</option><option>un.</option><option>dúzia</option><option>bandeja</option><option>pacote</option><option>litro</option><option>caixa</option></select></label><label>Categoria<select value={productCategory} onChange={(event) => setProductCategory(event.target.value)}><option>Frutas</option><option>Verduras</option><option>Legumes</option><option>Mercearia</option></select></label><label>Estoque<input type="number" min="0" step="1" value={productStock} onChange={(event) => setProductStock(event.target.value)} /></label></div>
           <p className="form-note">{supabase ? "O produto será salvo no banco de dados da loja." : "O produto será salvo apenas neste dispositivo nesta versão inicial."}</p>
           <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowProductForm(false)}>Cancelar</button><button type="submit" className="button-primary">{editingProduct ? "Salvar alterações" : "Adicionar produto"}</button></div>
         </form>
@@ -1516,92 +1727,345 @@ function StorePage({ deliveryFee, freeDelivery, settings, tenantSlug, onDelivery
   </>;
 }
 
-function FinancePage({ orders, expenses, onAddExpense, onDeleteExpense, onToast, isRemote }: {
+function FinancePage({ orders, expenses, transactions, financeSettings, products, onAddExpense, onUpdateExpense, onDeleteExpense, onConfirmPayment, onAddMovement, onClearManualTransactions, onSaveFinanceSettings, onToast, isRemote }: {
   orders: Order[];
   expenses: Expense[];
+  transactions: FinancialTransaction[];
+  financeSettings: FinanceSettings;
+  products: Product[];
   onAddExpense: (expense: Omit<Expense, "id">) => void;
+  onUpdateExpense: (expense: Expense) => void;
   onDeleteExpense: (expenseId: string) => void;
+  onConfirmPayment: (databaseOrderId: string) => void;
+  onAddMovement: (movement: { kind: "income" | "expense"; description: string; amount: number; occurredOn: string; paymentMethod: string }) => void;
+  onClearManualTransactions: () => void;
+  onSaveFinanceSettings: (settings: FinanceSettings) => void;
   onToast: (message: string) => void;
   isRemote: boolean;
 }) {
-  const [showForm, setShowForm] = useState(false);
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(() => localDateValue());
-  const [category, setCategory] = useState<ExpenseCategory>("Mercadorias");
-  const revenue = orders.reduce((total, order) => total + order.total, 0);
-  const expenseTotal = expenses.reduce((total, expense) => total + expense.amount, 0);
-  const profit = revenue - expenseTotal;
-  const sortedExpenses = [...expenses].sort((first, second) => second.date.localeCompare(first.date));
-  const categories: ExpenseCategory[] = ["Mercadorias", "Embalagens", "Transporte", "Contas", "Outros"];
+  const today = localDateValue();
+  const [fromDate, setFromDate] = useState(() => `${today.slice(0, 7)}-01`);
+  const [toDate, setToDate] = useState(today);
+  const [showExpenseForm, setShowExpenseForm] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [expenseDescription, setExpenseDescription] = useState("");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseDate, setExpenseDate] = useState(today);
+  const [expenseDueDate, setExpenseDueDate] = useState(today);
+  const [expenseCategory, setExpenseCategory] = useState("Mercadorias");
+  const [expenseStatus, setExpenseStatus] = useState<Expense["status"]>("pending");
+  const [showMovementForm, setShowMovementForm] = useState(false);
+  const [movementKind, setMovementKind] = useState<"income" | "expense">("income");
+  const [movementDescription, setMovementDescription] = useState("");
+  const [movementAmount, setMovementAmount] = useState("");
+  const [movementDate, setMovementDate] = useState(today);
+  const [movementMethod, setMovementMethod] = useState("Dinheiro");
+  const [settingsDraft, setSettingsDraft] = useState(financeSettings);
 
-  const openForm = () => {
-    setDescription("");
-    setAmount("");
-    setDate(localDateValue());
-    setCategory("Mercadorias");
-    setShowForm(true);
+  useEffect(() => setSettingsDraft(financeSettings), [financeSettings]);
+
+  const validRange = fromDate <= toDate;
+  const isInRange = (date: string) => validRange && date >= fromDate && date <= toDate;
+  const paidOrders = orders.filter((order) => order.paidAt && order.status !== "Cancelado");
+  const rangeOrders = paidOrders.filter((order) => isInRange(order.paidAt!.slice(0, 10)));
+  const rangeExpenses = expenses.filter((expense) => isInRange(expense.date));
+  const rangeTransactions = transactions.filter((transaction) => isInRange(transaction.occurredOn));
+  const manualTransactionCount = transactions.filter((transaction) => transaction.source === "manual").length;
+  const rangeOrderTransactions = rangeTransactions.filter((transaction) => transaction.source === "order");
+  const transactionById = new Map(transactions.map((transaction) => [transaction.id, transaction]));
+  const orderProfitContribution = rangeOrderTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const expenseTotal = rangeExpenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const revenueEffect = (transaction: FinancialTransaction) => {
+    if (transaction.kind === "income") return transaction.amount;
+    if (transaction.kind !== "adjustment" || !transaction.reversesId) return 0;
+    return transactionById.get(transaction.reversesId)?.kind === "income" ? transaction.amount : 0;
+  };
+  const revenue = rangeOrderTransactions.reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const profit = orderProfitContribution - expenseTotal;
+  const cashBalance = transactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const rangeCashBalance = rangeTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const margin = orderProfitContribution !== 0 ? (profit / revenue) * 100 : 0;
+  const unpaidOrders = orders.filter((order) => !order.paidAt && order.status !== "Cancelado");
+  const overdueExpenses = expenses.filter((expense) => expense.status === "pending" && expense.dueDate < today);
+  const overdueOrders = unpaidOrders.filter((order) => Boolean(order.paymentDueDate && order.paymentDueDate < today));
+  const sortedExpenses = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
+  const customCategories = [...new Set(expenses.map((expense) => expense.category))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const start = new Date(`${fromDate}T12:00:00`);
+  const end = new Date(`${toDate}T12:00:00`);
+  const rangeDays = validRange ? Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1) : 1;
+  const previousEnd = new Date(start);
+  previousEnd.setDate(previousEnd.getDate() - 1);
+  const previousStart = new Date(previousEnd);
+  previousStart.setDate(previousStart.getDate() - rangeDays + 1);
+  const previousFrom = localDateValue(previousStart);
+  const previousTo = localDateValue(previousEnd);
+  const previousExpenses = expenses.filter((expense) => expense.date >= previousFrom && expense.date <= previousTo);
+  const previousOrderTransactions = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn >= previousFrom && transaction.occurredOn <= previousTo);
+  const previousRevenue = previousOrderTransactions.reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const previousOrderProfit = previousOrderTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const previousProfit = previousOrderProfit - previousExpenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const changePercent = (current: number, previous: number) => previous === 0
+    ? current > 0 ? "+100%" : "—"
+    : `${current >= previous ? "+" : ""}${(((current - previous) / Math.abs(previous)) * 100).toFixed(1).replace(".", ",")}%`;
+
+  const paidToday = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn === today).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const weekStartDate = new Date(`${today}T12:00:00`);
+  weekStartDate.setDate(weekStartDate.getDate() - ((weekStartDate.getDay() + 6) % 7));
+  const weekStart = localDateValue(weekStartDate);
+  const paidThisWeek = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn >= weekStart && transaction.occurredOn <= today).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const paidThisMonth = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn.slice(0, 7) === today.slice(0, 7)).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+
+  const chartDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(`${toDate}T12:00:00`);
+    date.setDate(date.getDate() - (6 - index));
+    return localDateValue(date);
+  });
+  const chartValues = chartDays.map((date) => {
+    const dayTransactions = rangeTransactions.filter((transaction) => transaction.occurredOn === date);
+    return {
+      date,
+      income: dayTransactions.filter((transaction) => transaction.amount > 0).reduce((sum, transaction) => sum + transaction.amount, 0),
+      expense: Math.abs(dayTransactions.filter((transaction) => transaction.amount < 0).reduce((sum, transaction) => sum + transaction.amount, 0)),
+    };
+  });
+  const chartMax = Math.max(1, ...chartValues.flatMap((item) => [item.income, item.expense]));
+
+  const profitability = new Map<string, { name: string; unit: string; quantity: number; revenue: number; cost: number; known: boolean }>();
+  for (const order of rangeOrders) {
+    for (const line of order.lines) {
+      const key = `${line.name}|${line.unit}`;
+      const current = profitability.get(key) ?? { name: line.name, unit: line.unit, quantity: 0, revenue: 0, cost: 0, known: true };
+      current.quantity += line.quantity;
+      current.revenue += line.quantity * line.unitPrice;
+      if (line.unitCost === null || line.unitCost === undefined) current.known = false;
+      else current.cost += line.quantity * line.unitCost;
+      profitability.set(key, current);
+    }
+  }
+  const mostProfitable = [...profitability.values()]
+    .sort((a, b) => (b.known ? b.revenue - b.cost : -Infinity) - (a.known ? a.revenue - a.cost : -Infinity))
+    .slice(0, 5);
+  const paymentMethods = [...new Set(rangeOrders.map((order) => order.payment))].map((method) => ({
+    method,
+    count: rangeOrders.filter((order) => order.payment === method).length,
+    total: rangeOrders.filter((order) => order.payment === method).reduce((sum, order) => sum + order.total, 0),
+  })).sort((a, b) => b.total - a.total);
+
+  const openExpenseForm = (expense?: Expense) => {
+    setEditingExpense(expense ?? null);
+    setExpenseDescription(expense?.description ?? "");
+    setExpenseAmount(expense ? String(expense.amount).replace(".", ",") : "");
+    setExpenseDate(expense?.date ?? today);
+    setExpenseDueDate(expense?.dueDate ?? today);
+    setExpenseCategory(expense?.category ?? "Mercadorias");
+    setExpenseStatus(expense?.status ?? "pending");
+    setShowExpenseForm(true);
   };
 
   const submitExpense = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsedAmount = Number(amount.replace(",", "."));
-    if (!description.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !isExpenseCategory(category)) {
-      onToast("Informe a descrição e um valor de despesa válido.");
+    const parsedAmount = Number(expenseAmount.replace(",", "."));
+    if (!expenseDescription.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0
+      || !isExpenseCategory(expenseCategory) || !expenseDate || !expenseDueDate) {
+      onToast("Informe descrição, valor, categoria e datas válidas para a despesa.");
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(`${date}T12:00:00`).getTime())) {
-      onToast("Informe uma data válida para a despesa.");
-      return;
-    }
-    onAddExpense({ description: description.trim(), amount: parsedAmount, date, category });
-    setShowForm(false);
+    const expense = {
+      ...(editingExpense ? { id: editingExpense.id } : {}),
+      description: expenseDescription.trim(),
+      amount: parsedAmount,
+      date: expenseDate,
+      dueDate: expenseDueDate,
+      category: expenseCategory.trim(),
+      status: expenseStatus,
+    };
+    if (editingExpense) onUpdateExpense({ ...expense, id: editingExpense.id });
+    else onAddExpense(expense);
+    setShowExpenseForm(false);
   };
 
   const removeExpense = (expense: Expense) => {
-    if (window.confirm(`Remover a despesa "${expense.description}"?`)) onDeleteExpense(expense.id);
+    if (window.confirm(`Excluir a despesa "${expense.description}"? O histórico financeiro será preservado.`)) onDeleteExpense(expense.id);
   };
 
+  const submitMovement = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsedAmount = Number(movementAmount.replace(",", "."));
+    if (!movementDescription.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !movementDate || !movementMethod.trim()) {
+      onToast("Informe descrição, valor, data e forma de pagamento válidos.");
+      return;
+    }
+    onAddMovement({
+      kind: movementKind,
+      description: movementDescription.trim(),
+      amount: parsedAmount,
+      occurredOn: movementDate,
+      paymentMethod: movementMethod.trim(),
+    });
+    setShowMovementForm(false);
+    setMovementDescription("");
+    setMovementAmount("");
+  };
+
+  const exportCsv = () => {
+    const rows = [
+      ["Data", "Tipo", "Descrição", "Categoria/Origem", "Forma de pagamento", "Valor (R$)"],
+      ...rangeTransactions.map((transaction) => [
+        transaction.occurredOn,
+        transaction.amount >= 0 ? "Entrada" : "Saída",
+        transaction.description,
+        transaction.source,
+        transaction.paymentMethod ?? "",
+        transaction.amount.toFixed(2).replace(".", ","),
+      ]),
+      ...rangeExpenses.filter((expense) => expense.status === "pending").map((expense) => [
+        expense.date,
+        "Despesa pendente",
+        expense.description,
+        expense.category,
+        "",
+        `-${expense.amount.toFixed(2).replace(".", ",")}`,
+      ]),
+    ];
+    const csv = `\uFEFF${rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(";")).join("\r\n")}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `relatorio-financeiro-${fromDate}-${toDate}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const orderIsInRange = (order: Order) => Boolean(order.paidAt && isInRange(order.paidAt.slice(0, 10)));
+  const marginLabel = Number.isFinite(margin) ? `${margin.toFixed(1).replace(".", ",")}%` : "0,0%";
+  const rangeLabel = validRange ? `${fromDate} a ${toDate}` : "Período inválido";
+
   return <>
-    <section className="page-title-row">
-      <div><span className="eyebrow">CONTROLE DA LOJA</span><h1>Financeiro</h1><p>Acompanhe o faturamento, as despesas e o lucro estimado.</p></div>
-      <button className="button-primary" onClick={openForm}><Icon name="plus" size={18} /> Registrar despesa</button>
+    <section className="page-title-row finance-title-row">
+      <div><span className="eyebrow">GESTÃO DA SUA LOJA</span><h1>Financeiro</h1><p>Caixa, despesas, recebimentos e resultado em um só lugar.</p></div>
+      <div className="finance-actions">
+        <button className="button-secondary" onClick={() => window.print()}><Icon name="chart" size={16} /> Exportar PDF</button>
+        <button className="button-secondary" onClick={exportCsv}><Icon name="box" size={16} /> Exportar Excel</button>
+        <button className="button-primary" onClick={() => setShowMovementForm(true)}><Icon name="plus" size={17} /> Movimentação</button>
+      </div>
     </section>
-    <section className="kpi-grid finance-kpi-grid">
-      <article className="kpi-card"><div className="kpi-top"><span>Faturamento dos pedidos</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(revenue)}</strong><div className="kpi-foot"><span>{orders.length} pedido(s) registrado(s)</span></div></article>
-      <article className="kpi-card"><div className="kpi-top"><span>Despesas registradas</span><span className="kpi-icon peach"><Icon name="box" size={18} /></span></div><strong className="kpi-value">{money(expenseTotal)}</strong><div className="kpi-foot"><span>{expenses.length} lançamento(s)</span></div></article>
-      <article className="kpi-card"><div className="kpi-top"><span>Lucro estimado</span><span className={`kpi-icon ${profit < 0 ? "peach" : "mint"}`}><Icon name="chart" size={18} /></span></div><strong className={`kpi-value ${profit < 0 ? "finance-negative" : "finance-positive"}`}>{money(profit)}</strong><div className="kpi-foot"><span>Faturamento menos despesas</span></div></article>
+    <section className="finance-filter panel">
+      <strong>Período do relatório</strong>
+      <label>De<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
+      <label>Até<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
+      <button className="button-secondary" onClick={() => { setFromDate(`${today.slice(0, 7)}-01`); setToDate(today); }}>Este mês</button>
+      <button className="button-secondary" onClick={() => { const date = new Date(`${today}T12:00:00`); date.setDate(date.getDate() - 6); setFromDate(localDateValue(date)); setToDate(today); }}>7 dias</button>
     </section>
-    <section className="panel expense-panel">
-      <div className="panel-heading"><div><h2>Despesas da loja</h2><p>Registre compras e outros custos para acompanhar o resultado.</p></div></div>
-      {sortedExpenses.length === 0
-        ? <div className="report-empty">Nenhuma despesa registrada. Adicione a primeira para calcular o lucro estimado.</div>
-        : <div className="expense-list">{sortedExpenses.map((expense) => <article className="expense-row" key={expense.id}>
-          <span className="expense-icon"><Icon name="box" size={17} /></span>
-          <div className="expense-details"><strong>{expense.description}</strong><small>{expense.category} · {new Intl.DateTimeFormat("pt-BR").format(new Date(`${expense.date}T12:00:00`))}</small></div>
-          <strong className="expense-amount">− {money(expense.amount)}</strong>
-          <button className="expense-remove" aria-label={`Remover despesa ${expense.description}`} onClick={() => removeExpense(expense)}><Icon name="trash" size={16} /></button>
-        </article>)}</div>}
+    {!validRange && <p className="finance-warning" role="alert">A data inicial precisa ser anterior ou igual à data final.</p>}
+    <section className="kpi-grid finance-kpi-grid finance-kpi-grid-wide">
+      <article className="kpi-card"><div className="kpi-top"><span>Faturamento confirmado</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(revenue)}</strong><div className="kpi-foot"><span>{rangeOrders.length} pedido(s) pago(s)</span><b className="trend-neutral">{changePercent(revenue, previousRevenue)} vs. período anterior</b></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Despesas e custos</span><span className="kpi-icon peach"><Icon name="box" size={18} /></span></div><strong className="kpi-value">{money(expenseTotal + Math.max(0, revenue - orderProfitContribution))}</strong><div className="kpi-foot"><span>{rangeExpenses.length} despesa(s) registradas</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Lucro líquido estimado</span><span className={`kpi-icon ${profit < 0 ? "peach" : "mint"}`}><Icon name="chart" size={18} /></span></div><strong className={`kpi-value ${profit < 0 ? "finance-negative" : "finance-positive"}`}>{money(profit)}</strong><div className="kpi-foot"><span>{changePercent(profit, previousProfit)} vs. período anterior</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Margem de lucro</span><span className="kpi-icon lavender"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{marginLabel}</strong><div className="kpi-foot"><span>Lucro ÷ faturamento</span></div></article>
     </section>
-    <p className="local-data-note"><span>ⓘ</span> {isRemote ? "Pedidos e despesas sincronizados com o Supabase. O lucro é uma estimativa: registre também compras e outros custos." : "O faturamento soma os pedidos registrados neste dispositivo. O lucro é uma estimativa: registre também compras de mercadorias e outros custos."}</p>
-    {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}>
-      <form className="product-modal expense-modal" onSubmit={submitExpense}>
-        <div className="modal-heading"><div><span className="eyebrow">CONTROLE FINANCEIRO</span><h2>Registrar despesa</h2></div><button type="button" className="close-button" onClick={() => setShowForm(false)} aria-label="Fechar">×</button></div>
-        <label>Descrição<input autoFocus required maxLength={100} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Ex.: Compra de frutas" /></label>
-        <div className="form-grid">
-          <label>Valor (R$)<input required inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0,00" /></label>
-          <label>Categoria<select value={category} onChange={(event) => { if (isExpenseCategory(event.target.value)) setCategory(event.target.value); }}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
-          <label className="expense-date-field">Data<input required type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+    <section className="finance-period-grid">
+      <article className="kpi-card"><div className="kpi-top"><span>Hoje</span><span className="kpi-icon mint"><Icon name="chart" size={16} /></span></div><strong className="kpi-value">{money(paidToday)}</strong></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Esta semana</span><span className="kpi-icon blue"><Icon name="chart" size={16} /></span></div><strong className="kpi-value">{money(paidThisWeek)}</strong></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Este mês</span><span className="kpi-icon peach"><Icon name="chart" size={16} /></span></div><strong className="kpi-value">{money(paidThisMonth)}</strong></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Saldo disponível</span><span className="kpi-icon lavender"><Icon name="chart" size={16} /></span></div><strong className={`kpi-value ${cashBalance < 0 ? "finance-negative" : "finance-positive"}`}>{money(cashBalance)}</strong><div className="kpi-foot"><span>Saldo histórico do caixa</span></div></article>
+    </section>
+    {isRemote && orders.some((order) => orderIsInRange(order) && order.lines.some((line) => line.unitCost === null || line.unitCost === undefined)) && <p className="finance-warning">Há vendas sem custo unitário histórico cadastrado. Atualize o custo dos produtos; vendas anteriores não podem ser estimadas com segurança.</p>}
+    <section className="finance-main-grid">
+      <article className="panel finance-chart-panel">
+        <div className="panel-heading"><div><h2>Fluxo de caixa</h2><p>Entradas e saídas · {rangeLabel}</p></div><div className="finance-flow-summary"><strong className={rangeCashBalance < 0 ? "finance-negative" : "finance-positive"}>{money(rangeCashBalance)}</strong><button className="button-secondary finance-clear-button" disabled={manualTransactionCount === 0} onClick={onClearManualTransactions}><Icon name="trash" size={14} /> Apagar fluxo de caixa</button></div></div>
+        <div className="finance-chart" role="img" aria-label="Gráfico de entradas e saídas dos últimos sete dias do período">
+          {chartValues.map((item) => <div className="finance-chart-day" key={item.date}>
+            <div className="finance-chart-bars">
+              <span className="finance-chart-income" style={{ height: `${Math.max(item.income ? 4 : 0, item.income / chartMax * 100)}%` }} title={`Entradas ${money(item.income)}`} />
+              <span className="finance-chart-expense" style={{ height: `${Math.max(item.expense ? 4 : 0, item.expense / chartMax * 100)}%` }} title={`Saídas ${money(item.expense)}`} />
+            </div>
+            <small>{new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" }).format(new Date(`${item.date}T12:00:00`))}</small>
+          </div>)}
         </div>
-        <p className="form-note">{isRemote ? "A despesa será salva no banco de dados desta loja." : "A despesa será salva apenas nesta loja e neste dispositivo."}</p>
-        <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowForm(false)}>Cancelar</button><button type="submit" className="button-primary">Salvar despesa</button></div>
+        <div className="finance-chart-legend"><span><i className="finance-chart-income" /> Entradas</span><span><i className="finance-chart-expense" /> Saídas</span></div>
+      </article>
+      <article className="panel finance-payment-panel">
+        <div className="panel-heading"><div><h2>Formas de pagamento</h2><p>Pedidos com pagamento confirmado</p></div></div>
+        {paymentMethods.length === 0 ? <div className="report-empty">Ainda não há recebimentos neste período.</div> : <div className="finance-payment-list">{paymentMethods.map((item) => <div className="finance-payment-row" key={item.method}><span><strong>{item.method}</strong><small>{item.count} pedido(s)</small></span><b>{money(item.total)}</b></div>)}</div>}
+      </article>
+    </section>
+    <section className="finance-main-grid finance-lower-grid">
+      <article className="panel expense-panel">
+        <div className="panel-heading"><div><h2>Despesas da loja</h2><p>Contas pagas e pendentes, com histórico preservado.</p></div><button className="button-secondary" onClick={() => openExpenseForm()}><Icon name="plus" size={15} /> Nova despesa</button></div>
+        {sortedExpenses.length === 0 ? <div className="report-empty">Nenhuma despesa registrada. Adicione uma para apurar o resultado.</div> : <div className="expense-list">{sortedExpenses.map((expense) => <article className="expense-row finance-expense-row" key={expense.id}>
+          <span className="expense-icon"><Icon name="box" size={17} /></span>
+          <div className="expense-details"><strong>{expense.description}</strong><small>{expense.category} · {expense.date} · vence {expense.dueDate}</small></div>
+          <span className={`finance-status ${expense.status}`}>{expense.status === "paid" ? "Pago" : "Pendente"}</span>
+          <strong className="expense-amount">− {money(expense.amount)}</strong>
+          <div className="finance-row-actions"><button aria-label={`Editar despesa ${expense.description}`} onClick={() => openExpenseForm(expense)}>Editar</button><button className="danger-action" aria-label={`Excluir despesa ${expense.description}`} onClick={() => removeExpense(expense)}><Icon name="trash" size={15} /></button></div>
+        </article>)}</div>}
+      </article>
+      <article className="panel finance-obligations-panel">
+        <div className="panel-heading"><div><h2>Contas a pagar</h2><p>{overdueExpenses.length} vencida(s)</p></div></div>
+        {expenses.filter((expense) => expense.status === "pending").length === 0 ? <div className="report-empty">Nenhuma conta pendente.</div> : <div className="finance-obligation-list">{expenses.filter((expense) => expense.status === "pending").sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((expense) => <div className="finance-obligation-row" key={expense.id}><span><strong>{expense.description}</strong><small>Vencimento {expense.dueDate}</small></span><b className={expense.dueDate < today ? "finance-negative" : ""}>{money(expense.amount)}</b><button onClick={() => openExpenseForm(expense)}>Editar</button></div>)}</div>}
+      </article>
+    </section>
+    <section className="finance-main-grid finance-lower-grid">
+      <article className="panel finance-obligations-panel">
+        <div className="panel-heading"><div><h2>Contas a receber</h2><p>{unpaidOrders.length} pedido(s) aguardando confirmação · {overdueOrders.length} vencido(s)</p></div></div>
+        {unpaidOrders.length === 0 ? <div className="report-empty">Nenhum pedido aguardando recebimento.</div> : <div className="finance-obligation-list">{unpaidOrders.slice(0, 10).map((order) => <div className="finance-obligation-row" key={order.databaseId ?? order.id}><span><strong>{order.id} · {order.customer}</strong><small>Vencimento {order.paymentDueDate ?? "—"} · {order.payment}</small></span><b className={order.paymentDueDate && order.paymentDueDate < today ? "finance-negative" : ""}>{money(order.total)}</b><button onClick={() => onConfirmPayment(order.databaseId ?? order.id)}>Confirmar recebimento</button></div>)}</div>}
+      </article>
+      <article className="panel finance-settings-panel">
+        <div className="panel-heading"><div><h2>Custos e taxas</h2><p>Usados nos pedidos confirmados daqui em diante.</p></div></div>
+        <div className="finance-settings-grid">
+          <label>Taxa Pix (%)<input type="number" min="0" max="100" step="0.01" value={settingsDraft.pixFeePercent} onChange={(event) => setSettingsDraft({ ...settingsDraft, pixFeePercent: Number(event.target.value) })} /></label>
+          <label>Taxa dinheiro (%)<input type="number" min="0" max="100" step="0.01" value={settingsDraft.cashFeePercent} onChange={(event) => setSettingsDraft({ ...settingsDraft, cashFeePercent: Number(event.target.value) })} /></label>
+          <label>Taxa cartão (%)<input type="number" min="0" max="100" step="0.01" value={settingsDraft.cardFeePercent} onChange={(event) => setSettingsDraft({ ...settingsDraft, cardFeePercent: Number(event.target.value) })} /></label>
+          <label>Custo de entrega (R$)<input type="number" min="0" step="0.01" value={settingsDraft.deliveryCost} onChange={(event) => setSettingsDraft({ ...settingsDraft, deliveryCost: Number(event.target.value) })} /></label>
+        </div>
+        <button className="button-secondary" onClick={() => onSaveFinanceSettings(settingsDraft)}>Salvar custos e taxas</button>
+        <small>Cadastre o custo unitário de cada produto em Produtos. O custo é salvo no pedido para preservar o histórico.</small>
+      </article>
+    </section>
+    <section className="finance-main-grid finance-lower-grid">
+      <article className="panel expense-panel">
+        <div className="panel-heading"><div><h2>Produtos mais rentáveis</h2><p>Resultado por custo unitário capturado no pedido.</p></div></div>
+        {mostProfitable.length === 0 ? <div className="report-empty">Sem vendas pagas no período selecionado.</div> : <div className="finance-payment-list">{mostProfitable.map((item) => <div className="finance-payment-row" key={`${item.name}-${item.unit}`}><span><strong>{item.name}</strong><small>{item.quantity.toLocaleString("pt-BR")} {item.unit} · venda {money(item.revenue)}</small></span><b>{item.known ? money(item.revenue - item.cost) : "Custo não cadastrado"}</b></div>)}</div>}
+        {products.some((product) => product.costPrice === null || product.costPrice === undefined) && <small className="finance-muted-note">Alguns produtos ainda não têm custo cadastrado.</small>}
+      </article>
+      <article className="panel finance-settings-panel">
+        <div className="panel-heading"><div><h2>Movimentações recentes</h2><p>Histórico imutável do caixa da loja.</p></div></div>
+        {transactions.length === 0 ? <div className="report-empty">As entradas e saídas aparecerão aqui.</div> : <div className="finance-obligation-list">{transactions.slice(0, 8).map((transaction) => <div className="finance-obligation-row" key={transaction.id}><span><strong>{transaction.description}</strong><small>{transaction.occurredOn} · {transaction.paymentMethod ?? transaction.source}</small></span><b className={transaction.amount < 0 ? "finance-negative" : "finance-positive"}>{transaction.amount < 0 ? "− " : "+ "}{money(Math.abs(transaction.amount))}</b></div>)}</div>}
+      </article>
+    </section>
+    <p className="local-data-note"><span>ⓘ</span> {isRemote
+      ? "Faturamento inclui somente pagamentos confirmados. Custos de produtos/taxas são estimativas configuráveis e os lançamentos ficam vinculados à loja no Supabase."
+      : "Modo de prévia local: faturamento é considerado após confirmação no financeiro. Configure o Supabase para sincronizar e isolar dados por loja."}</p>
+    {showExpenseForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowExpenseForm(false); }}>
+      <form className="product-modal expense-modal" onSubmit={submitExpense}>
+        <div className="modal-heading"><div><span className="eyebrow">CONTROLE FINANCEIRO</span><h2>{editingExpense ? "Editar despesa" : "Registrar despesa"}</h2></div><button type="button" className="close-button" onClick={() => setShowExpenseForm(false)} aria-label="Fechar">×</button></div>
+        <label>Descrição<input autoFocus required maxLength={200} value={expenseDescription} onChange={(event) => setExpenseDescription(event.target.value)} placeholder="Ex.: Compra de frutas" /></label>
+        <div className="form-grid">
+          <label>Valor (R$)<input required inputMode="decimal" value={expenseAmount} onChange={(event) => setExpenseAmount(event.target.value)} placeholder="0,00" /></label>
+          <label>Categoria<input required maxLength={60} list="expense-category-options" value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value)} placeholder="Ex.: Mercadorias" /><datalist id="expense-category-options">{customCategories.map((item) => <option key={item} value={item} />)}</datalist></label>
+          <label>Data da despesa<input required type="date" value={expenseDate} onChange={(event) => setExpenseDate(event.target.value)} /></label>
+          <label>Vencimento<input required type="date" value={expenseDueDate} onChange={(event) => setExpenseDueDate(event.target.value)} /></label>
+          <label>Situação<select value={expenseStatus} onChange={(event) => setExpenseStatus(event.target.value as Expense["status"])}><option value="pending">Pendente</option><option value="paid">Pago</option></select></label>
+        </div>
+        <p className="form-note">{isRemote ? "A alteração será validada no Supabase e registrada no histórico financeiro." : "A despesa será salva apenas neste dispositivo."}</p>
+        <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowExpenseForm(false)}>Cancelar</button><button type="submit" className="button-primary">Salvar despesa</button></div>
+      </form>
+    </div>}
+    {showMovementForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMovementForm(false); }}>
+      <form className="product-modal expense-modal" onSubmit={submitMovement}>
+        <div className="modal-heading"><div><span className="eyebrow">FLUXO DE CAIXA</span><h2>Nova movimentação</h2></div><button type="button" className="close-button" onClick={() => setShowMovementForm(false)} aria-label="Fechar">×</button></div>
+        <label>Tipo<select value={movementKind} onChange={(event) => setMovementKind(event.target.value as "income" | "expense")}><option value="income">Entrada</option><option value="expense">Saída</option></select></label>
+        <label>Descrição<input autoFocus required maxLength={200} value={movementDescription} onChange={(event) => setMovementDescription(event.target.value)} placeholder="Ex.: Reforço de caixa" /></label>
+        <div className="form-grid"><label>Valor (R$)<input required inputMode="decimal" value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} placeholder="0,00" /></label><label>Data<input required type="date" value={movementDate} onChange={(event) => setMovementDate(event.target.value)} /></label><label>Forma de pagamento<input required maxLength={60} value={movementMethod} onChange={(event) => setMovementMethod(event.target.value)} /></label></div>
+        <p className="form-note">Movimentações manuais são validadas no servidor e não podem ser apagadas do histórico.</p>
+        <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setShowMovementForm(false)}>Cancelar</button><button type="submit" className="button-primary">Registrar</button></div>
       </form>
     </div>}
   </>;
 }
 
 function ReportsPage({ orders, isRemote }: { orders: Order[]; isRemote: boolean }) {
-  const salesOrders = orders.filter((order) => order.status !== "Cancelado");
+  const salesOrders = orders.filter((order) => order.paidAt && order.status !== "Cancelado");
   const sales = salesOrders.reduce((total, order) => total + order.total, 0);
   const itemCount = salesOrders.reduce((total, order) => total + order.lines.reduce((items, line) => items + line.quantity, 0), 0);
   const averageTicket = salesOrders.length ? sales / salesOrders.length : 0;
@@ -1613,8 +2077,8 @@ function ReportsPage({ orders, isRemote }: { orders: Order[]; isRemote: boolean 
       <div><span className="eyebrow">RESULTADOS DA SUA LOJA</span><h1>Relatórios</h1><p>{isRemote ? "Resumo dos pedidos da sua loja." : "Resumo de todos os pedidos salvos neste dispositivo."}</p></div>
     </section>
     <section className="kpi-grid report-kpi-grid">
-      <article className="kpi-card"><div className="kpi-top"><span>Vendas registradas</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(sales)}</strong><div className="kpi-foot"><span>Todos os pedidos</span></div></article>
-      <article className="kpi-card"><div className="kpi-top"><span>Pedidos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{salesOrders.length}</strong><div className="kpi-foot"><span>{isRemote ? "Pedidos não cancelados" : "Registrados no dispositivo"}</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Vendas confirmadas</span><span className="kpi-icon mint"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(sales)}</strong><div className="kpi-foot"><span>Somente pedidos pagos</span></div></article>
+      <article className="kpi-card"><div className="kpi-top"><span>Pedidos pagos</span><span className="kpi-icon lavender"><Icon name="bag" size={18} /></span></div><strong className="kpi-value">{salesOrders.length}</strong><div className="kpi-foot"><span>{isRemote ? "Confirmação financeira registrada" : "Confirmados neste dispositivo"}</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Ticket médio</span><span className="kpi-icon peach"><Icon name="chart" size={18} /></span></div><strong className="kpi-value">{money(averageTicket)}</strong><div className="kpi-foot"><span>Vendas ÷ pedidos</span></div></article>
       <article className="kpi-card"><div className="kpi-top"><span>Itens vendidos</span><span className="kpi-icon blue"><Icon name="box" size={18} /></span></div><strong className="kpi-value">{itemCount.toLocaleString("pt-BR")}</strong><div className="kpi-foot"><span>Quantidade total</span></div></article>
     </section>

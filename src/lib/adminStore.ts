@@ -5,6 +5,8 @@ import {
   isOrder,
   isProduct,
   type Expense,
+  type FinanceSettings,
+  type FinancialTransaction,
   type Offer,
   type Order,
   type OrderStatus,
@@ -20,6 +22,8 @@ export type AdminStoreData = {
   orders: Order[];
   invalidOrders: { displayId: string; reason: string }[];
   expenses: Expense[];
+  transactions: FinancialTransaction[];
+  financeSettings: FinanceSettings;
   settings: StoreSettings;
   deliveryFee: number;
   freeDelivery: boolean;
@@ -51,6 +55,7 @@ function parseProduct(value: unknown): Product {
     emoji: value.emoji,
     color: value.color,
     ...(typeof value.image === "string" ? { image: value.image } : {}),
+    costPrice: value.cost_price === null || value.cost_price === undefined ? null : Number(value.cost_price),
   };
   if (!isProduct(product)) throw new Error("O banco retornou um produto inválido.");
   return product;
@@ -80,18 +85,22 @@ function parseOrder(value: unknown): Order {
       quantity: Number(line.quantity),
       unit: line.unit,
       unitPrice: Number(line.unit_price),
+      unitCost: line.unit_cost === null || line.unit_cost === undefined ? null : Number(line.unit_cost),
     };
   });
   const createdAt = typeof value.created_at === "string" ? value.created_at : "";
   const createdDate = new Date(createdAt);
   const order = {
     id: value.display_id,
+    databaseId: value.id,
     customer: value.customer,
     phone: value.phone,
     time: Number.isNaN(createdDate.getTime())
       ? "Pedido recebido"
       : createdDate.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
     ...(createdAt ? { createdAt } : {}),
+    ...(typeof value.paid_at === "string" ? { paidAt: value.paid_at } : {}),
+    ...(typeof value.payment_due_date === "string" ? { paymentDueDate: value.payment_due_date } : {}),
     items: Number(value.items),
     subtotal: Number(value.subtotal),
     deliveryFee: Number(value.delivery_fee),
@@ -127,7 +136,8 @@ function parseOrder(value: unknown): Order {
       && line.quantity > 0
       && typeof line.unit === "string"
       && Number.isFinite(line.unitPrice)
-      && line.unitPrice >= 0,
+      && line.unitPrice >= 0
+      && (line.unitCost === null || (typeof line.unitCost === "number" && Number.isFinite(line.unitCost) && line.unitCost >= 0)),
     )) invalidFields.push("itens");
     if (invalidFields.length === 0) invalidFields.push("valores do pedido");
     throw new Error(`Pedido ${displayId}: campos incompatíveis (${invalidFields.join(", ")}).`);
@@ -140,13 +150,16 @@ function parseExpense(value: unknown): Expense {
   const id = value.id;
   const description = value.description;
   const date = value.date;
+  const dueDate = value.due_date;
   const category = value.category;
   const expense = {
     id,
     description,
     amount: Number(value.amount),
     date,
+    dueDate,
     category,
+    status: value.status,
   };
   if (typeof id !== "string"
     || typeof description !== "string"
@@ -155,13 +168,41 @@ function parseExpense(value: unknown): Expense {
     || expense.amount <= 0
     || typeof date !== "string"
     || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-    || !isExpenseCategory(category)) {
+    || typeof dueDate !== "string"
+    || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+    || !isExpenseCategory(category)
+    || (value.status !== "paid" && value.status !== "pending")) {
     throw new Error("O banco retornou uma despesa inválida.");
   }
-  return { id, description, amount: expense.amount, date, category };
+  return { id, description, amount: expense.amount, date, dueDate, category, status: value.status };
 }
 
-function parseStore(value: unknown): { id: string; slug: string; settings: StoreSettings; deliveryFee: number; freeDelivery: boolean } {
+function parseTransaction(value: unknown): FinancialTransaction {
+  if (!isRecord(value)
+    || typeof value.id !== "string"
+    || !["income", "expense", "adjustment"].includes(String(value.kind))
+    || !["order", "expense", "manual"].includes(String(value.source))
+    || typeof value.description !== "string"
+    || typeof value.occurred_on !== "string"
+    || (value.payment_method !== null && typeof value.payment_method !== "string")
+    || (value.reverses_id !== null && typeof value.reverses_id !== "string")) {
+    throw new Error("O banco retornou uma movimentação financeira inválida.");
+  }
+  const amount = Number(value.amount);
+  if (!Number.isFinite(amount) || amount === 0) throw new Error("O banco retornou uma movimentação financeira inválida.");
+  return {
+    id: value.id,
+    kind: value.kind as FinancialTransaction["kind"],
+    source: value.source as FinancialTransaction["source"],
+    description: value.description,
+    amount,
+    occurredOn: value.occurred_on,
+    paymentMethod: value.payment_method,
+    reversesId: value.reverses_id,
+  };
+}
+
+function parseStore(value: unknown): { id: string; slug: string; settings: StoreSettings; deliveryFee: number; freeDelivery: boolean; financeSettings: FinanceSettings } {
   if (!isRecord(value)
     || typeof value.id !== "string"
     || typeof value.slug !== "string"
@@ -174,8 +215,17 @@ function parseStore(value: unknown): { id: string; slug: string; settings: Store
     throw new Error("A loja vinculada à conta contém dados inválidos.");
   }
   const deliveryFee = Number(value.delivery_fee);
+  const financeSettings = {
+    pixFeePercent: Number(value.pix_fee_percent),
+    cashFeePercent: Number(value.cash_fee_percent),
+    cardFeePercent: Number(value.card_fee_percent),
+    deliveryCost: Number(value.delivery_cost),
+  };
   if (!Number.isFinite(deliveryFee) || deliveryFee < 0) {
     throw new Error("A taxa de entrega da loja é inválida.");
+  }
+  if (Object.values(financeSettings).some((amount) => !Number.isFinite(amount) || amount < 0)) {
+    throw new Error("As configurações financeiras da loja são inválidas.");
   }
   return {
     id: value.id,
@@ -189,6 +239,7 @@ function parseStore(value: unknown): { id: string; slug: string; settings: Store
     },
     deliveryFee,
     freeDelivery: value.free_delivery,
+    financeSettings,
   };
 }
 
@@ -196,25 +247,29 @@ export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
   const client = requireSupabase();
   const { data: storeData, error: storeError } = await client
     .from("stores")
-    .select("id, slug, name, description, whatsapp, pix_key, opening_hours, delivery_fee, free_delivery")
+    .select("id, slug, name, description, whatsapp, pix_key, opening_hours, delivery_fee, free_delivery, pix_fee_percent, cash_fee_percent, card_fee_percent, delivery_cost")
     .maybeSingle();
   if (storeError) throwQueryError("Não foi possível carregar a loja vinculada à conta", storeError);
   if (!storeData) return null;
   const store = parseStore(storeData);
 
-  const [productsResult, offersResult, ordersResult, expensesResult] = await Promise.all([
+  const [productsResult, offersResult, ordersResult, expensesResult, transactionsResult, clearedTransactionsResult] = await Promise.all([
     client.from("products").select("*").eq("store_id", store.id).order("name"),
     client.from("offers").select("*").eq("store_id", store.id).order("created_at", { ascending: false }),
     client.from("orders")
-      .select("id, display_id, customer, phone, created_at, items, subtotal, delivery_fee, total, status, fulfillment, address, payment, receipt_data, receipt_name, order_items(name, quantity, unit, unit_price)")
+      .select("id, display_id, customer, phone, created_at, paid_at, payment_due_date, items, subtotal, delivery_fee, total, status, fulfillment, address, payment, receipt_data, receipt_name, order_items(name, quantity, unit, unit_price, unit_cost)")
       .eq("store_id", store.id)
       .order("created_at", { ascending: false }),
-    client.from("expenses").select("*").eq("store_id", store.id).order("date", { ascending: false }),
+    client.from("expenses").select("*").eq("store_id", store.id).is("archived_at", null).order("date", { ascending: false }),
+    client.from("financial_transactions").select("id, kind, source, description, amount, occurred_on, payment_method, reverses_id").eq("store_id", store.id).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }),
+    client.from("financial_transaction_clears").select("transaction_id").eq("store_id", store.id),
   ]);
   if (productsResult.error) throwQueryError("Não foi possível carregar os produtos", productsResult.error);
   if (offersResult.error) throwQueryError("Não foi possível carregar as ofertas", offersResult.error);
   if (ordersResult.error) throwQueryError("Não foi possível carregar os pedidos", ordersResult.error);
   if (expensesResult.error) throwQueryError("Não foi possível carregar as despesas", expensesResult.error);
+  if (transactionsResult.error) throwQueryError("Não foi possível carregar o fluxo de caixa", transactionsResult.error);
+  if (clearedTransactionsResult.error) throwQueryError("Não foi possível carregar o histórico arquivado do fluxo de caixa", clearedTransactionsResult.error);
 
   const orders: Order[] = [];
   const invalidOrders: AdminStoreData["invalidOrders"] = [];
@@ -229,6 +284,8 @@ export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
     }
   }
 
+  const clearedTransactionIds = new Set(clearedTransactionsResult.data.map((item) => item.transaction_id));
+
   return {
     storeId: store.id,
     storeSlug: store.slug,
@@ -237,6 +294,10 @@ export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
     orders,
     invalidOrders,
     expenses: expensesResult.data.map(parseExpense),
+    transactions: transactionsResult.data
+      .filter((value) => !clearedTransactionIds.has(value.id))
+      .map(parseTransaction),
+    financeSettings: store.financeSettings,
     settings: store.settings,
     deliveryFee: store.deliveryFee,
     freeDelivery: store.freeDelivery,
@@ -308,6 +369,7 @@ export async function saveProduct(
     emoji: product.emoji,
     color: product.color,
     image: product.image ?? null,
+    cost_price: product.costPrice ?? null,
   };
   const query = productId === undefined
     ? client.from("products").insert({ ...values, store_id: storeId })
@@ -381,26 +443,86 @@ export async function createExpense(
   storeId: string,
   expense: Omit<Expense, "id">,
 ): Promise<Expense> {
-  const { data, error } = await requireSupabase()
-    .from("expenses")
-    .insert({
-      store_id: storeId,
-      description: expense.description,
-      amount: expense.amount,
-      date: expense.date,
-      category: expense.category,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await requireSupabase().rpc("save_store_expense", {
+    p_store_id: storeId,
+    p_expense_id: null,
+    p_description: expense.description,
+    p_amount: expense.amount,
+    p_date: expense.date,
+    p_due_date: expense.dueDate,
+    p_category: expense.category,
+    p_status: expense.status,
+  });
   if (error) throwQueryError("Não foi possível registrar a despesa", error);
   return parseExpense(data);
 }
 
+export async function updateExpense(storeId: string, expense: Expense): Promise<Expense> {
+  const { data, error } = await requireSupabase().rpc("save_store_expense", {
+    p_store_id: storeId,
+    p_expense_id: expense.id,
+    p_description: expense.description,
+    p_amount: expense.amount,
+    p_date: expense.date,
+    p_due_date: expense.dueDate,
+    p_category: expense.category,
+    p_status: expense.status,
+  });
+  if (error) throwQueryError("Não foi possível atualizar a despesa", error);
+  return parseExpense(data);
+}
+
 export async function removeExpense(storeId: string, expenseId: string): Promise<void> {
-  const { error } = await requireSupabase()
-    .from("expenses")
-    .delete()
-    .eq("store_id", storeId)
-    .eq("id", expenseId);
+  const { error } = await requireSupabase().rpc("archive_store_expense", {
+    p_store_id: storeId,
+    p_expense_id: expenseId,
+  });
   if (error) throwQueryError("Não foi possível excluir a despesa", error);
+}
+
+export async function saveFinanceSettings(storeId: string, settings: FinanceSettings): Promise<void> {
+  const { error } = await requireSupabase().rpc("save_finance_settings", {
+    p_store_id: storeId,
+    p_pix_fee_percent: settings.pixFeePercent,
+    p_cash_fee_percent: settings.cashFeePercent,
+    p_card_fee_percent: settings.cardFeePercent,
+    p_delivery_cost: settings.deliveryCost,
+  });
+  if (error) throwQueryError("Não foi possível salvar as configurações financeiras", error);
+}
+
+export async function confirmOrderPayment(storeId: string, orderId: string): Promise<boolean> {
+  const { data, error } = await requireSupabase().rpc("confirm_order_payment", {
+    p_store_id: storeId,
+    p_order_id: orderId,
+  });
+  if (error) throwQueryError("Não foi possível confirmar o pagamento", error);
+  return data === true;
+}
+
+export async function createFinancialMovement(
+  storeId: string,
+  movement: { kind: "income" | "expense"; description: string; amount: number; occurredOn: string; paymentMethod: string },
+): Promise<FinancialTransaction> {
+  const { data, error } = await requireSupabase().rpc("add_manual_financial_movement", {
+    p_store_id: storeId,
+    p_kind: movement.kind,
+    p_description: movement.description,
+    p_amount: movement.amount,
+    p_occurred_on: movement.occurredOn,
+    p_payment_method: movement.paymentMethod,
+  });
+  if (error) throwQueryError("Não foi possível registrar a movimentação", error);
+  return parseTransaction(data);
+}
+
+export async function clearManualFinancialTransactions(storeId: string): Promise<number> {
+  const { data, error } = await requireSupabase().rpc("clear_manual_financial_transactions", {
+    p_store_id: storeId,
+  });
+  if (error) throwQueryError("Não foi possível limpar as movimentações manuais", error);
+  if (typeof data !== "number" || !Number.isInteger(data) || data < 0) {
+    throw new Error("O servidor retornou uma contagem inválida de movimentações limpas.");
+  }
+  return data;
 }

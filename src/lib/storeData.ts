@@ -9,6 +9,7 @@ export type Product = {
   emoji: string;
   color: string;
   image?: string;
+  costPrice?: number | null;
 };
 
 export type OrderStatus = "Recebido" | "Em preparo" | "Saiu para entrega" | "Pronto para retirada" | "Concluído" | "Cancelado";
@@ -16,10 +17,13 @@ export type Fulfillment = "Entrega" | "Retirada";
 
 export type Order = {
   id: string;
+  databaseId?: string;
   customer: string;
   phone: string;
   time: string;
   createdAt?: string;
+  paidAt?: string;
+  paymentDueDate?: string;
   items: number;
   subtotal: number;
   deliveryFee: number;
@@ -30,7 +34,7 @@ export type Order = {
   payment: string;
   receiptData?: string;
   receiptName?: string;
-  lines: { name: string; quantity: number; unit: string; unitPrice: number }[];
+  lines: { name: string; quantity: number; unit: string; unitPrice: number; unitCost?: number | null }[];
 };
 
 export type StoreSettings = {
@@ -48,13 +52,33 @@ export type Offer = {
   active: boolean;
 };
 
-export type ExpenseCategory = "Mercadorias" | "Embalagens" | "Transporte" | "Contas" | "Outros";
+export type ExpenseCategory = string;
 export type Expense = {
   id: string;
   description: string;
   amount: number;
   date: string;
+  dueDate: string;
   category: ExpenseCategory;
+  status: "paid" | "pending";
+};
+
+export type FinanceSettings = {
+  pixFeePercent: number;
+  cashFeePercent: number;
+  cardFeePercent: number;
+  deliveryCost: number;
+};
+
+export type FinancialTransaction = {
+  id: string;
+  kind: "income" | "expense" | "adjustment";
+  source: "order" | "expense" | "manual";
+  description: string;
+  amount: number;
+  occurredOn: string;
+  paymentMethod: string | null;
+  reversesId?: string | null;
 };
 
 export type SoldProduct = {
@@ -169,7 +193,8 @@ export function isProduct(value: unknown): value is Product {
     && typeof value.emoji === "string"
     && "color" in value
     && typeof value.color === "string"
-    && (!("image" in value) || typeof value.image === "string");
+    && (!("image" in value) || typeof value.image === "string")
+    && (!("costPrice" in value) || value.costPrice === null || (typeof value.costPrice === "number" && Number.isFinite(value.costPrice) && value.costPrice >= 0));
 }
 
 function isOrderLine(value: unknown): value is Order["lines"][number] {
@@ -186,7 +211,8 @@ function isOrderLine(value: unknown): value is Order["lines"][number] {
     && "unitPrice" in value
     && typeof value.unitPrice === "number"
     && Number.isFinite(value.unitPrice)
-    && value.unitPrice >= 0;
+    && value.unitPrice >= 0
+    && (!("unitCost" in value) || value.unitCost === null || (typeof value.unitCost === "number" && Number.isFinite(value.unitCost) && value.unitCost >= 0));
 }
 
 export function isOrder(value: unknown): value is Order {
@@ -201,6 +227,9 @@ export function isOrder(value: unknown): value is Order {
     && "time" in value
     && typeof value.time === "string"
     && (!("createdAt" in value) || (typeof value.createdAt === "string" && !Number.isNaN(Date.parse(value.createdAt))))
+    && (!("databaseId" in value) || typeof value.databaseId === "string")
+    && (!("paidAt" in value) || typeof value.paidAt === "string")
+    && (!("paymentDueDate" in value) || typeof value.paymentDueDate === "string")
     && "items" in value
     && typeof value.items === "number"
     && Number.isFinite(value.items)
@@ -255,7 +284,7 @@ export function readOrders(tenantSlug: string): Order[] {
 }
 
 export function isExpenseCategory(value: unknown): value is ExpenseCategory {
-  return value === "Mercadorias" || value === "Embalagens" || value === "Transporte" || value === "Contas" || value === "Outros";
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 60;
 }
 
 function isExpenseDate(value: string): boolean {
@@ -280,6 +309,8 @@ function isExpense(value: unknown): value is Expense {
     && "date" in value
     && typeof value.date === "string"
     && isExpenseDate(value.date)
+    && (!("dueDate" in value) || (typeof value.dueDate === "string" && isExpenseDate(value.dueDate)))
+    && (!("status" in value) || value.status === "paid" || value.status === "pending")
     && "category" in value
     && isExpenseCategory(value.category);
 }
@@ -290,7 +321,11 @@ export function readExpenses(tenantSlug: string): Expense[] {
     if (!saved) return [];
     const parsed: unknown = JSON.parse(saved);
     if (!Array.isArray(parsed)) throw new Error("Formato de despesas inválido.");
-    return parsed.filter(isExpense);
+    return parsed.filter(isExpense).map((expense) => ({
+      ...expense,
+      dueDate: expense.dueDate || expense.date,
+      status: expense.status ?? "paid",
+    }));
   } catch (error) {
     console.error("Não foi possível carregar as despesas locais.", error);
     return [];
