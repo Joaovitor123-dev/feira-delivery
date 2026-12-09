@@ -957,33 +957,33 @@ function App() {
     setToast("Movimentação registrada neste dispositivo.");
   };
 
-  const clearManualCashflow = async () => {
-    const manualCount = financialTransactions.filter((transaction) => transaction.source === "manual").length;
-    if (manualCount === 0) {
-      setToast("Não há movimentações manuais para apagar.");
+  const clearCashflow = async () => {
+    const transactionCount = financialTransactions.length;
+    if (transactionCount === 0) {
+      setToast("Não há movimentações no fluxo de caixa para apagar.");
       return;
     }
-    if (!window.confirm(`Apagar ${manualCount} movimentação(ões) manual(is) do fluxo de caixa? Pedidos, despesas e o histórico auditável serão preservados.`)) return;
+    if (!window.confirm(`Apagar ${transactionCount} movimentação(ões) do fluxo de caixa? Os pedidos, despesas e o histórico auditável serão preservados.`)) return;
 
-    let clearedCount = manualCount;
+    let clearedCount = transactionCount;
     if (supabase) {
       if (!adminStoreId) {
         setToast("A loja ainda não foi carregada.");
         return;
       }
       try {
-        const { clearManualFinancialTransactions } = await loadAdminStore();
-        clearedCount = await clearManualFinancialTransactions(adminStoreId);
+        const { clearFinancialTransactions } = await loadAdminStore();
+        clearedCount = await clearFinancialTransactions(adminStoreId);
       } catch (error) {
-        console.error("Não foi possível apagar as movimentações manuais do fluxo de caixa.", error);
-        setToast(error instanceof Error ? error.message : "Não foi possível apagar as movimentações manuais.");
+        console.error("Não foi possível apagar as movimentações do fluxo de caixa.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar as movimentações.");
         return;
       }
     }
-    setFinancialTransactions((current) => current.filter((transaction) => transaction.source !== "manual"));
+    setFinancialTransactions([]);
     setToast(clearedCount === 0
-      ? "As movimentações manuais já haviam sido apagadas."
-      : `${clearedCount} movimentação(ões) manual(is) removida(s) do fluxo. O histórico foi preservado.`);
+      ? "As movimentações já haviam sido apagadas."
+      : `${clearedCount} movimentação(ões) removida(s) do fluxo. O histórico foi preservado.`);
   };
 
   const saveFinanceSettingsHandler = async (settings: FinanceSettings) => {
@@ -1288,7 +1288,7 @@ function App() {
             onDeleteExpense={deleteExpense}
             onConfirmPayment={confirmPayment}
             onAddMovement={addManualMovement}
-            onClearManualTransactions={clearManualCashflow}
+            onClearCashflow={clearCashflow}
             onSaveFinanceSettings={saveFinanceSettingsHandler}
             onToast={setToast}
             isRemote={!!supabase}
@@ -1487,10 +1487,13 @@ function ReceiptViewer({ order, className }: { order: Order; className?: string 
 
 function ReceiptModal({ order, onClose }: { order: Order; onClose: () => void }) {
   if (!order.receiptData) return null;
+  const isPdf = order.receiptData.startsWith("data:application/pdf;base64,");
   return <div className="receipt-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="receipt-modal" role="dialog" aria-modal="true" aria-label={`Comprovante Pix do pedido ${order.id}`}>
-      <div className="receipt-modal-heading"><div><strong>Comprovante Pix</strong><small>{order.id} · {order.receiptName || "Imagem enviada pelo cliente"}</small></div><button type="button" className="close-button" onClick={onClose} aria-label="Fechar comprovante">×</button></div>
-      <img className="receipt-modal-image" src={order.receiptData} alt={`Comprovante Pix enviado para o pedido ${order.id}`} />
+      <div className="receipt-modal-heading"><div><strong>Comprovante Pix</strong><small>{order.id} · {order.receiptName || "Comprovante enviado pelo cliente"}</small></div><button type="button" className="close-button" onClick={onClose} aria-label="Fechar comprovante">×</button></div>
+      {isPdf
+        ? <iframe className="receipt-modal-document" src={order.receiptData} title={`Comprovante Pix em PDF do pedido ${order.id}`} />
+        : <img className="receipt-modal-image" src={order.receiptData} alt={`Comprovante Pix enviado para o pedido ${order.id}`} />}
     </section>
   </div>;
 }
@@ -1727,7 +1730,7 @@ function StorePage({ deliveryFee, freeDelivery, settings, tenantSlug, onDelivery
   </>;
 }
 
-function FinancePage({ orders, expenses, transactions, financeSettings, products, onAddExpense, onUpdateExpense, onDeleteExpense, onConfirmPayment, onAddMovement, onClearManualTransactions, onSaveFinanceSettings, onToast, isRemote }: {
+function FinancePage({ orders, expenses, transactions, financeSettings, products, onAddExpense, onUpdateExpense, onDeleteExpense, onConfirmPayment, onAddMovement, onClearCashflow, onSaveFinanceSettings, onToast, isRemote }: {
   orders: Order[];
   expenses: Expense[];
   transactions: FinancialTransaction[];
@@ -1738,7 +1741,7 @@ function FinancePage({ orders, expenses, transactions, financeSettings, products
   onDeleteExpense: (expenseId: string) => void;
   onConfirmPayment: (databaseOrderId: string) => void;
   onAddMovement: (movement: { kind: "income" | "expense"; description: string; amount: number; occurredOn: string; paymentMethod: string }) => void;
-  onClearManualTransactions: () => void;
+  onClearCashflow: () => void;
   onSaveFinanceSettings: (settings: FinanceSettings) => void;
   onToast: (message: string) => void;
   isRemote: boolean;
@@ -1770,7 +1773,6 @@ function FinancePage({ orders, expenses, transactions, financeSettings, products
   const rangeOrders = paidOrders.filter((order) => isInRange(order.paidAt!.slice(0, 10)));
   const rangeExpenses = expenses.filter((expense) => isInRange(expense.date));
   const rangeTransactions = transactions.filter((transaction) => isInRange(transaction.occurredOn));
-  const manualTransactionCount = transactions.filter((transaction) => transaction.source === "manual").length;
   const rangeOrderTransactions = rangeTransactions.filter((transaction) => transaction.source === "order");
   const transactionById = new Map(transactions.map((transaction) => [transaction.id, transaction]));
   const orderProfitContribution = rangeOrderTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
@@ -1972,7 +1974,7 @@ function FinancePage({ orders, expenses, transactions, financeSettings, products
     {isRemote && orders.some((order) => orderIsInRange(order) && order.lines.some((line) => line.unitCost === null || line.unitCost === undefined)) && <p className="finance-warning">Há vendas sem custo unitário histórico cadastrado. Atualize o custo dos produtos; vendas anteriores não podem ser estimadas com segurança.</p>}
     <section className="finance-main-grid">
       <article className="panel finance-chart-panel">
-        <div className="panel-heading"><div><h2>Fluxo de caixa</h2><p>Entradas e saídas · {rangeLabel}</p></div><div className="finance-flow-summary"><strong className={rangeCashBalance < 0 ? "finance-negative" : "finance-positive"}>{money(rangeCashBalance)}</strong><button className="button-secondary finance-clear-button" disabled={manualTransactionCount === 0} onClick={onClearManualTransactions}><Icon name="trash" size={14} /> Apagar fluxo de caixa</button></div></div>
+        <div className="panel-heading"><div><h2>Fluxo de caixa</h2><p>Entradas e saídas · {rangeLabel}</p></div><div className="finance-flow-summary"><strong className={rangeCashBalance < 0 ? "finance-negative" : "finance-positive"}>{money(rangeCashBalance)}</strong><button className="button-secondary finance-clear-button" disabled={transactions.length === 0} onClick={onClearCashflow}><Icon name="trash" size={14} /> Apagar fluxo de caixa</button></div></div>
         <div className="finance-chart" role="img" aria-label="Gráfico de entradas e saídas dos últimos sete dias do período">
           {chartValues.map((item) => <div className="finance-chart-day" key={item.date}>
             <div className="finance-chart-bars">

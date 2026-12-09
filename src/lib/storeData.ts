@@ -81,6 +81,11 @@ export type FinancialTransaction = {
   reversesId?: string | null;
 };
 
+export function isReceiptData(value: unknown): value is string {
+  return typeof value === "string"
+    && (value.startsWith("data:image/jpeg;base64,") || value.startsWith("data:application/pdf;base64,"));
+}
+
 export type SoldProduct = {
   name: string;
   unit: string;
@@ -250,7 +255,7 @@ export function isOrder(value: unknown): value is Order {
     && typeof value.address === "string"
     && "payment" in value
     && typeof value.payment === "string"
-    && (!("receiptData" in value) || (typeof value.receiptData === "string" && value.receiptData.startsWith("data:image/jpeg;base64,")))
+    && (!("receiptData" in value) || isReceiptData(value.receiptData))
     && (!("receiptName" in value) || typeof value.receiptName === "string")
     && "lines" in value
     && Array.isArray(value.lines)

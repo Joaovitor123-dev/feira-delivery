@@ -231,6 +231,7 @@ h1, h2, h3, p { margin-top: 0; }
 .receipt-modal-heading strong { color: #344037; font-size: 12px; }
 .receipt-modal-heading small { color: #929d94; font-size: 9px; overflow-wrap: anywhere; }
 .receipt-modal-image { width: 100%; max-height: calc(92vh - 76px); object-fit: contain; }
+.receipt-modal-document { width: 100%; min-height: 60vh; border: 0; }
 .order-card-action { width: 100%; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #e2ece3; border-radius: 7px; background: #f6faf6; color: #32824c; font-size: 12px; font-weight: 700; padding: 9px; cursor: pointer; }
 .order-card-action:disabled { color: #859288; cursor: default; }
 .order-filters { margin: -4px 0 16px; }
@@ -776,6 +777,7 @@ h1, h2, h3, p { margin-top: 0; }
 .shop-receipt-upload > small { color: #879289; font-size: 9px; line-height: 1.4; }
 .shop-receipt-preview { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .shop-receipt-preview img { width: 42px; height: 42px; flex: 0 0 auto; border-radius: 5px; object-fit: cover; }
+.shop-receipt-pdf { width: 42px; height: 42px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 5px; background: #f9eeee; color: #a45b50; font-size: 10px; font-weight: 700; }
 .shop-receipt-preview span { flex: 1; min-width: 0; overflow: hidden; color: #627066; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .shop-receipt-preview button { border: 0; background: transparent; color: #a45b50; font-size: 8px; cursor: pointer; }
 .shop-receipt-confirmation { padding: 8px; border-radius: 6px; background: #f2f8f2; color: #4d7952 !important; }

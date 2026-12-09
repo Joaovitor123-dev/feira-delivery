@@ -4,6 +4,7 @@ import {
   money,
   orderDateTimeLabel,
   offerForProduct,
+  isReceiptData,
   type Offer,
   type Order,
   type Product,
@@ -11,7 +12,7 @@ import {
 } from "./lib/storeData";
 
 function resizeImage(file: File, maxDimension = 1000, quality = 0.82): Promise<string> {
-  if (!file.type.startsWith("image/")) return Promise.reject(new Error("Selecione um arquivo de imagem."));
+  if (!file.type.startsWith("image/")) return Promise.reject(new Error("Selecione uma imagem ou arquivo PDF."));
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Não foi possível ler a imagem selecionada."));
@@ -101,7 +102,7 @@ function orderSubmissionErrorMessage(error: unknown): string {
       return "A loja precisa configurar a chave Pix e você deve anexar o comprovante.";
     case "INVALID_RECEIPT":
     case "INVALID_RECEIPT_NAME":
-      return "Não foi possível validar o comprovante. Escolha uma imagem menor e tente novamente.";
+      return "Não foi possível validar o comprovante. Escolha uma imagem ou PDF menor e tente novamente.";
     case "PRODUCT_UNAVAILABLE":
       return "Um produto ficou sem estoque ou indisponível. Atualize a página e revise sua sacola.";
     case "STORE_UNAVAILABLE":
@@ -249,17 +250,40 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     setReceiptName("");
     if (!file) return;
     if (file.size > 15 * 1024 * 1024) {
-      setNotice("A imagem deve ter até 15 MB.");
+      setNotice("O comprovante deve ter até 15 MB.");
       return;
     }
 
     setIsProcessingReceipt(true);
     try {
-      const compressedImage = await resizeImage(file, 1600, 0.84);
-      if (compressedImage.length > 1_000_000) {
-        throw new Error("O comprovante ficou muito grande. Escolha uma imagem menor.");
+      let preparedReceipt: string;
+      if (file.type === "application/pdf" || file.name.toLocaleLowerCase("pt-BR").endsWith(".pdf")) {
+        const header = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+        if (new TextDecoder().decode(header) !== "%PDF-") {
+          throw new Error("O arquivo selecionado não é um PDF válido.");
+        }
+        preparedReceipt = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error("Não foi possível ler o PDF selecionado."));
+          reader.onload = () => {
+            if (typeof reader.result !== "string" || !reader.result.startsWith("data:") || !reader.result.includes(";base64,")) {
+              reject(new Error("Não foi possível preparar o PDF selecionado."));
+              return;
+            }
+            resolve(`data:application/pdf;base64,${reader.result.slice(reader.result.indexOf(",") + 1)}`);
+          };
+          reader.readAsDataURL(file);
+        });
+      } else {
+        preparedReceipt = await resizeImage(file, 1600, 0.84);
       }
-      setReceiptData(compressedImage);
+      if (preparedReceipt.length > 1_000_000) {
+        throw new Error("O comprovante ficou muito grande. Reduza o tamanho do arquivo e tente novamente.");
+      }
+      if (!isReceiptData(preparedReceipt)) {
+        throw new Error("Selecione uma imagem ou arquivo PDF válido.");
+      }
+      setReceiptData(preparedReceipt);
       setReceiptName(file.name);
       setNotice("");
     } catch (error) {
@@ -504,7 +528,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
           {fulfillment === "Entrega" && <label>Endereço de entrega<textarea name="address" autoComplete="street-address" required placeholder="Rua, número, bairro e complemento" rows={3} /></label>}
           <fieldset><legend>Forma de pagamento</legend>{paymentMethods.map((method) => <label className="shop-payment-option" key={method}><input type="radio" name="payment-choice" checked={payment === method} onChange={() => { setPayment(method); setPixCopyMessage(""); }} /><span>{method === "Pix" ? "Pix" : method}</span></label>)}</fieldset>
           {payment === "Pix" && <div className="shop-pix-details"><strong>Chave Pix do administrador</strong><code>{pixKey}</code><button type="button" className="shop-pix-copy-button" onClick={() => { void copyPixKey(); }}>Copiar chave Pix</button>{pixCopyMessage && <small role="status">{pixCopyMessage}</small>}<small>Confira o valor do pedido antes de pagar.</small></div>}
-          {payment === "Pix" && <div className="shop-receipt-upload"><label>Comprovante do pagamento<input type="file" accept="image/*" onChange={(event) => { void chooseReceipt(event.target.files?.[0]); event.target.value = ""; }} /></label><small>Envie uma foto ou captura de tela após pagar. O comprovante será anexado ao pedido.</small>{receiptData && <div className="shop-receipt-preview"><img src={receiptData} alt="Prévia do comprovante selecionado" /><span>{receiptName}</span><button type="button" onClick={() => { setReceiptData(""); setReceiptName(""); }}>Remover</button></div>}</div>}
+          {payment === "Pix" && <div className="shop-receipt-upload"><label>Comprovante do pagamento<input type="file" accept="image/*,application/pdf,.pdf" onChange={(event) => { void chooseReceipt(event.target.files?.[0]); event.target.value = ""; }} /></label><small>Envie uma foto, captura de tela ou arquivo PDF após pagar. O comprovante será anexado ao pedido.</small>{receiptData && <div className="shop-receipt-preview">{receiptData.startsWith("data:application/pdf;base64,") ? <span className="shop-receipt-pdf">PDF</span> : <img src={receiptData} alt="Prévia do comprovante selecionado" />}<span>{receiptName}</span><button type="button" onClick={() => { setReceiptData(""); setReceiptName(""); }}>Remover</button></div>}</div>}
           <div className="shop-checkout-total"><span>Produtos</span><strong>{money(subtotal)}</strong></div><div className="shop-checkout-total"><span>{fulfillment === "Entrega" ? "Entrega" : "Retirada no local"}</span><strong>{deliveryCharge > 0 ? money(deliveryCharge) : "Grátis"}</strong></div><div className="shop-checkout-total grand-total"><span>Total</span><strong>{money(total)}</strong></div>
           <p className="payment-disclaimer">O pedido será enviado à loja. Este site não processa pagamentos online; a confirmação será combinada com você.</p>
           {notice && <p className="shop-notice" role="alert">{notice}</p>}

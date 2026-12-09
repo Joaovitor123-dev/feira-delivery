@@ -4,6 +4,7 @@ import {
   isOffer,
   isOrder,
   isProduct,
+  isReceiptData,
   type Expense,
   type FinanceSettings,
   type FinancialTransaction,
@@ -128,7 +129,7 @@ function parseOrder(value: unknown): Order {
     if (order.fulfillment !== "Entrega" && order.fulfillment !== "Retirada") invalidFields.push("tipo de entrega");
     if (typeof order.address !== "string") invalidFields.push("endereço");
     if (typeof order.payment !== "string") invalidFields.push("pagamento");
-    if (typeof order.receiptData === "string" && !order.receiptData.startsWith("data:image/jpeg;base64,")) invalidFields.push("comprovante");
+    if (order.receiptData !== undefined && !isReceiptData(order.receiptData)) invalidFields.push("comprovante");
     if ("receiptName" in order && typeof order.receiptName !== "string") invalidFields.push("nome do comprovante");
     if (!lines.every((line) =>
       typeof line.name === "string"
@@ -516,11 +517,14 @@ export async function createFinancialMovement(
   return parseTransaction(data);
 }
 
-export async function clearManualFinancialTransactions(storeId: string): Promise<number> {
+export async function clearFinancialTransactions(storeId: string): Promise<number> {
   const { data, error } = await requireSupabase().rpc("clear_manual_financial_transactions", {
     p_store_id: storeId,
   });
-  if (error) throwQueryError("Não foi possível limpar as movimentações manuais", error);
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new Error("A limpeza do fluxo de caixa ainda não foi atualizada no Supabase. Execute a migration 20261209110000_clear_all_cashflow_and_pdf_receipts.sql.");
+  }
+  if (error) throwQueryError("Não foi possível limpar o fluxo de caixa", error);
   if (typeof data !== "number" || !Number.isInteger(data) || data < 0) {
     throw new Error("O servidor retornou uma contagem inválida de movimentações limpas.");
   }
