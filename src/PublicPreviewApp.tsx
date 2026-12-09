@@ -12,7 +12,7 @@ export default function PublicPreviewApp() {
       <span className="success-check" aria-hidden="true">🌱</span>
       <span className="eyebrow">EM BREVE</span>
       <h1>Estamos preparando nossa vitrine</h1>
-      <p>A Feira da Família está chegando à internet. Volte em breve para conhecer a loja.</p>
+      <p>A feirafamilia está chegando à internet. Volte em breve para conhecer a loja.</p>
     </section>
   </main>;
 }

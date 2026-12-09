@@ -74,7 +74,7 @@ export const OFFERS_STORAGE_KEY = "feira-offers-v1";
 export const DEFAULT_TENANT_SLUG = "feira-da-familia";
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
-  name: "Feira da Família",
+  name: "feirafamilia",
   description: "Frutas, verduras e carinho todos os dias.",
   whatsapp: "",
   pixKey: "",

@@ -26,11 +26,11 @@ export default defineConfig(({ mode }) => {
         if (!mode.startsWith("pages")) return html;
         const isSupabaseBuild = mode === "pages-supabase";
         const title = isSupabaseBuild
-          ? "Feira da Família | Frutas e verduras fresquinhas"
-          : "Feira da Família | Vitrine em breve";
+          ? "feirafamilia | Frutas e verduras fresquinhas"
+          : "feirafamilia | Vitrine em breve";
         const description = isSupabaseBuild
-          ? "Peça frutas, verduras e legumes fresquinhos da Feira da Família. Entrega em casa ou retirada na feira."
-          : "A Feira da Família está preparando sua vitrine online. Em breve você poderá conhecer nossa loja.";
+          ? "Peça frutas, verduras e legumes fresquinhos na feirafamilia. Entrega em casa ou retirada na feira."
+          : "A feirafamilia está preparando sua vitrine online. Em breve você poderá conhecer nossa loja.";
         const page = html
           .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
           .replace(
