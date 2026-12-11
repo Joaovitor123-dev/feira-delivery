@@ -37,8 +37,6 @@ No modo de prévia, os dados locais são separados por identificador da loja: a 
 5. Configure a URL do site em **Authentication → URL Configuration** e permita os endereços de redirecionamento usados no desenvolvimento e na publicação. Isso é necessário para confirmar novos e-mails.
 6. Reinicie o servidor (`npm run dev`). Cada pessoa poderá abrir o painel, criar uma conta, confirmar o e-mail se solicitado, entrar e cadastrar uma loja. A conta fica vinculada a uma única loja; as regras do banco restringem os dados pelo responsável da loja.
 
-Se a migration `20261210210000_subscription_billing_gate.sql` já foi executada, execute também `supabase/migrations/20261210220000_remove_subscription_billing_gate.sql` no SQL Editor para restaurar o acesso do painel.
-
 Use somente a chave pública/anon no frontend. Nunca coloque a chave `service_role` no aplicativo. Não configure o Supabase até estar pronto para ativar a proteção: o modo de prévia deixa o painel aberto.
 
 Se a criação da loja retornar `42501` ou “permission denied for table stores”, confirme que a migration `20261205230000_multi_tenant_accounts.sql` foi executada depois das duas migrations anteriores. Ela libera a inserção somente para contas autenticadas e aplica a política de propriedade.
