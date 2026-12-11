@@ -82,6 +82,30 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function redactProviderText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+    .slice(0, 300);
+}
+
+function providerErrorSummary(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
+  const causes = Array.isArray(value.cause)
+    ? value.cause.slice(0, 5).filter(isRecord).map((cause) => ({
+      code: typeof cause.code === "string" || typeof cause.code === "number"
+        ? String(cause.code)
+        : undefined,
+      description: redactProviderText(cause.description),
+    }))
+    : [];
+  return {
+    error: redactProviderText(value.error),
+    message: redactProviderText(value.message),
+    causes,
+  };
+}
+
 export function serviceHeaders(prefer?: string): Headers {
   const serviceKey = getSupabaseApiKey("secret");
   const headers = new Headers({
@@ -106,7 +130,10 @@ export async function subscriptionApiRequest(path: string, init?: RequestInit): 
   });
   const responseBody: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    console.error("Mercado Pago request failed.", { status: response.status });
+    console.error("Mercado Pago request failed.", {
+      status: response.status,
+      details: providerErrorSummary(responseBody),
+    });
     throw new HttpError(502, "O Mercado Pago não conseguiu processar a solicitação. Tente novamente.");
   }
   return responseBody;

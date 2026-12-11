@@ -134,6 +134,10 @@ Deno.serve(async (request: Request) => {
       throw new HttpError(500, "O valor mensal configurado para a assinatura é inválido.");
     }
 
+    const accessToken = requireEnvironment("MERCADOPAGO_ACCESS_TOKEN");
+    const payerEmail = accessToken.startsWith("TEST-")
+      ? requireEnvironment("MERCADOPAGO_TEST_PAYER_EMAIL")
+      : user.email;
     const returnUrl = requireEnvironment("APP_RETURN_URL");
     const placeholderResponse = await fetch(`${requireEnvironment("SUPABASE_URL")}/rest/v1/owner_subscriptions`, {
       method: "POST",
@@ -155,7 +159,7 @@ Deno.serve(async (request: Request) => {
         body: JSON.stringify({
           reason: "Feira Delivery - acesso mensal ao painel",
           external_reference: `${user.id}:${placeholder.id}`,
-          payer_email: user.email,
+          payer_email: payerEmail,
           auto_recurring: {
             frequency: 1,
             frequency_type: "months",

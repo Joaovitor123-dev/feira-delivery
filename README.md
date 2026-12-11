@@ -43,7 +43,7 @@ Se a criação da loja retornar `42501` ou “permission denied for table stores
 
 ## Configurar a assinatura mensal do painel
 
-1. Crie a aplicação **Assinaturas** no Mercado Pago e use as credenciais de **teste**. Para testar, use uma conta compradora de teste do Mercado Pago e um usuário de painel com o mesmo e-mail. Não coloque o Access Token em variáveis `VITE_*`, no frontend ou no Git.
+1. Crie a aplicação **Assinaturas** no Mercado Pago e use as credenciais de **teste**. Crie também um usuário comprador de teste no Mercado Pago; o checkout de teste precisa usar esse comprador. Não coloque o Access Token em variáveis `VITE_*`, no frontend ou no Git.
 2. No projeto Supabase, aplique `supabase/migrations/20261210210000_subscription_billing_gate.sql` somente depois das migrations anteriores. Essa migration passa a exigir pagamento imediatamente para abrir o painel; teste o fluxo com as credenciais de teste antes de trocar para produção.
 3. Vincule o projeto à CLI do Supabase (`supabase link --project-ref <ref-do-projeto>`) e publique as funções:
 
@@ -53,7 +53,7 @@ Se a criação da loja retornar `42501` ou “permission denied for table stores
    ```
 
    A configuração em `supabase/config.toml` mantém a função de checkout autenticada e permite que o Mercado Pago chame o webhook.
-4. Em **Supabase → Edge Functions → Secrets**, configure `MERCADOPAGO_ACCESS_TOKEN` com o Access Token de teste, `MERCADOPAGO_WEBHOOK_SECRET` com a chave secreta de notificações do Mercado Pago, `BILLING_MONTHLY_AMOUNT` como `0.50`, `APP_ORIGIN` como a origem do site (por exemplo `https://feirafamilia.com.br`) e `APP_RETURN_URL` como o endereço completo do painel após o checkout (por exemplo `https://feirafamilia.com.br/painel/feira-da-familia/`). As Edge Functions usam a URL e as chaves de projeto fornecidas pelo Supabase; não coloque chaves privadas em variáveis `VITE_*` nem no site.
+4. Em **Supabase → Edge Functions → Secrets**, configure `MERCADOPAGO_ACCESS_TOKEN` com o Access Token de teste, `MERCADOPAGO_TEST_PAYER_EMAIL` com o e-mail do comprador de teste criado no Mercado Pago, `MERCADOPAGO_WEBHOOK_SECRET` com a chave secreta de notificações do Mercado Pago, `BILLING_MONTHLY_AMOUNT` como `0.50`, `APP_ORIGIN` como a origem do site (por exemplo `https://feirafamilia.com.br`) e `APP_RETURN_URL` como o endereço completo do painel após o checkout (por exemplo `https://feirafamilia.com.br/painel/feira-da-familia/`). Com credenciais de teste, a função usa o e-mail do comprador de teste; em produção, usa o e-mail da conta autenticada. O vínculo da assinatura à conta do painel é feito pelo servidor. As Edge Functions usam a URL e as chaves de projeto fornecidas pelo Supabase; não coloque chaves privadas em variáveis `VITE_*` nem no site.
 5. No painel de desenvolvedores do Mercado Pago, configure as notificações da aplicação para o endereço `https://<ref-do-projeto>.supabase.co/functions/v1/mercadopago-webhook` e habilite **Planos e assinaturas** (`subscription_preapproval` e `subscription_authorized_payment`). Use a chave secreta de notificações correspondente como `MERCADOPAGO_WEBHOOK_SECRET`.
 6. Para mostrar o preço correto, configure `VITE_BILLING_MONTHLY_AMOUNT=0.50` em `.env.local` e `.env.pages-supabase.local`; no GitHub Actions, configure o mesmo valor no secret `VITE_BILLING_MONTHLY_AMOUNT`. Esse valor é somente para exibição; a cobrança usa exclusivamente `BILLING_MONTHLY_AMOUNT` no Supabase.
 
