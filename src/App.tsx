@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
-import { createSubscriptionCheckout, hasActiveSubscription } from "./lib/billing";
 import { cancelPublicOrder as cancelCustomerOrder, createPublicOrder, fetchPublicOrder, fetchPublicOrdersByCustomer, fetchPublicStorefront } from "./lib/publicStore";
 import { CustomerStore } from "./CustomerStore";
 import {
@@ -50,10 +49,6 @@ const dashboardPeriodOptions = [
   { value: "all", label: "Todo o período" },
 ] as const;
 type DashboardPeriod = typeof dashboardPeriodOptions[number]["value"];
-const configuredBillingAmount = Number(import.meta.env.VITE_BILLING_MONTHLY_AMOUNT ?? "0.50");
-const billingAmountLabel = Number.isFinite(configuredBillingAmount) && configuredBillingAmount > 0
-  ? money(configuredBillingAmount)
-  : "valor definido no checkout";
 
 function isDashboardPeriod(value: string): value is DashboardPeriod {
   return dashboardPeriodOptions.some((option) => option.value === value);
@@ -180,9 +175,6 @@ function App() {
   const [adminDataStatus, setAdminDataStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">(supabase ? "loading" : "ready");
   const [adminDataError, setAdminDataError] = useState("");
   const [adminDataWarning, setAdminDataWarning] = useState("");
-  const [billingStatus, setBillingStatus] = useState<"idle" | "loading" | "active" | "inactive" | "error">(supabase ? "loading" : "idle");
-  const [billingError, setBillingError] = useState("");
-  const [isStartingSubscription, setIsStartingSubscription] = useState(false);
   const [storeCreationError, setStoreCreationError] = useState("");
   const [adminDataReloadKey, setAdminDataReloadKey] = useState(0);
   const [loginEmail, setLoginEmail] = useState("");
@@ -215,42 +207,6 @@ function App() {
   const [storefrontError, setStorefrontError] = useState("");
   const activeStoreSlug = supabase && adminStoreSlug ? adminStoreSlug : tenantSlug;
   const customerStorePath = publicStorePath(activeStoreSlug);
-
-  const refreshBillingStatus = useCallback(async () => {
-    if (!supabase || !session || isCustomerStore) return false;
-    try {
-      const active = await hasActiveSubscription();
-      setBillingStatus(active ? "active" : "inactive");
-      setBillingError("");
-      return active;
-    } catch (error) {
-      console.error("Não foi possível verificar a assinatura do responsável.", error);
-      setBillingError(error instanceof Error ? error.message : "Não foi possível verificar a assinatura.");
-      setBillingStatus("error");
-      return false;
-    }
-  }, [isCustomerStore, session]);
-
-  useEffect(() => {
-    if (isCustomerStore || !supabase || !session) {
-      setBillingStatus("idle");
-      return;
-    }
-
-    setBillingStatus("loading");
-    void refreshBillingStatus();
-    const interval = window.setInterval(() => {
-      void refreshBillingStatus();
-    }, 60_000);
-    const handleFocus = () => {
-      void refreshBillingStatus();
-    };
-    window.addEventListener("focus", handleFocus);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", handleFocus);
-    };
-  }, [isCustomerStore, refreshBillingStatus, session]);
 
   useEffect(() => {
     if (!isCustomerStore || !supabase) {
@@ -313,7 +269,7 @@ function App() {
   }, [isCustomerStore]);
 
   useEffect(() => {
-    if (isCustomerStore || !supabase || !session || billingStatus !== "active") {
+    if (isCustomerStore || !supabase || !session) {
       setAdminStoreId(null);
       setAdminStoreSlug(null);
       setAdminDataStatus("idle");
@@ -362,7 +318,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [adminDataReloadKey, billingStatus, isCustomerStore, session]);
+  }, [adminDataReloadKey, isCustomerStore, session]);
 
   const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -448,19 +404,6 @@ function App() {
     } catch (error) {
       console.error("Não foi possível encerrar a sessão do responsável.", error);
       setToast("Não foi possível encerrar a sessão. Tente novamente.");
-    }
-  };
-
-  const startSubscription = async () => {
-    setIsStartingSubscription(true);
-    setBillingError("");
-    try {
-      window.location.assign(await createSubscriptionCheckout());
-    } catch (error) {
-      console.error("Não foi possível iniciar a assinatura do painel.", error);
-      setBillingError(error instanceof Error ? error.message : "Não foi possível iniciar a assinatura.");
-    } finally {
-      setIsStartingSubscription(false);
     }
   };
 
@@ -1253,30 +1196,6 @@ function App() {
 
   if (supabase && !session) {
     return <AdminLogin email={loginEmail} password={loginPassword} error={authError} notice={authNotice} isSubmitting={isSigningIn} storePath={customerStorePath} onEmailChange={setLoginEmail} onPasswordChange={setLoginPassword} onSubmit={signIn} onSignUp={signUp} />;
-  }
-
-  if (supabase && session && (billingStatus === "idle" || billingStatus === "loading")) {
-    return <div className="auth-page"><div className="auth-card auth-loading" role="status"><span className="auth-brand-mark"><Icon name="leaf" size={22} /></span><strong>Verificando sua assinatura...</strong></div></div>;
-  }
-
-  if (supabase && session && billingStatus === "error") {
-    return <SubscriptionRequiredPage
-      error={billingError}
-      isStarting={false}
-      onSubscribe={() => { void startSubscription(); }}
-      onRefresh={() => { void refreshBillingStatus(); }}
-      onSignOut={() => { void signOut(); }}
-    />;
-  }
-
-  if (supabase && session && billingStatus === "inactive") {
-    return <SubscriptionRequiredPage
-      error={billingError}
-      isStarting={isStartingSubscription}
-      onSubscribe={() => { void startSubscription(); }}
-      onRefresh={() => { void refreshBillingStatus(); }}
-      onSignOut={() => { void signOut(); }}
-    />;
   }
 
   if (supabase && session && adminDataStatus === "loading") {
@@ -2230,35 +2149,6 @@ function MorePage({ onNavigate, onToast }: { onNavigate: (page: Page) => void; o
   };
 
   return <><section className="page-title-row"><div><span className="eyebrow">TUDO NO SEU TEMPO</span><h1>Mais opções</h1><p>Ferramentas e ajustes para o dia a dia da sua loja.</p></div></section><section className="more-options">{options.map((option) => <button className="panel more-option" key={option.title} onClick={() => openOption(option.title)}><span className="more-option-icon"><Icon name={option.icon} /></span><span><strong>{option.title}</strong><small>{option.description}</small></span><Icon name="arrow" size={18} /></button>)}</section><div className="more-version">feirafamilia <span>·</span> Versão inicial</div></>;
-}
-
-function SubscriptionRequiredPage({
-  error,
-  isStarting,
-  onSubscribe,
-  onRefresh,
-  onSignOut,
-}: {
-  error: string;
-  isStarting: boolean;
-  onSubscribe: () => void;
-  onRefresh: () => void;
-  onSignOut: () => void;
-}) {
-  return <main className="auth-page"><section className="auth-card">
-    <span className="auth-brand-mark"><Icon name="leaf" size={22} /></span>
-    <span className="eyebrow">ASSINATURA DO PAINEL</span>
-    <h1>Ative seu acesso mensal</h1>
-    <p>Para abrir o painel, conclua a assinatura mensal de {billingAmountLabel} no Mercado Pago. O acesso é liberado após a confirmação. No checkout, escolha Pix ou outra forma disponível.</p>
-    {error && <p className="auth-error" role="alert">{error}</p>}
-    <button className="button-primary auth-submit" type="button" disabled={isStarting} onClick={onSubscribe}>
-      {isStarting ? "Preparando pagamento..." : "Continuar para o Mercado Pago"}
-    </button>
-    <button className="button-secondary auth-submit" type="button" onClick={onRefresh}>
-      Já paguei — verificar acesso
-    </button>
-    <button className="auth-public-link" type="button" onClick={onSignOut}>Sair da conta</button>
-  </section></main>;
 }
 
 export default App;

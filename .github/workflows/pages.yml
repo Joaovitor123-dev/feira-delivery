@@ -21,7 +21,6 @@ jobs:
     env:
       VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-      VITE_BILLING_MONTHLY_AMOUNT: ${{ secrets.VITE_BILLING_MONTHLY_AMOUNT }}
       VITE_SITE_BASE: /
       VITE_SITE_URL: https://feirafamilia.com.br/
     steps:
