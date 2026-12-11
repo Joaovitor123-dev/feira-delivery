@@ -134,10 +134,11 @@ Deno.serve(async (request: Request) => {
       throw new HttpError(500, "O valor mensal configurado para a assinatura é inválido.");
     }
 
-    const accessToken = requireEnvironment("MERCADOPAGO_ACCESS_TOKEN");
-    const payerEmail = accessToken.startsWith("TEST-")
-      ? requireEnvironment("MERCADOPAGO_TEST_PAYER_EMAIL")
-      : user.email;
+    const testPayerEmail = Deno.env.get("MERCADOPAGO_TEST_PAYER_EMAIL");
+    if (testPayerEmail !== undefined && !testPayerEmail.trim()) {
+      throw new HttpError(500, "O e-mail do comprador de teste configurado no Supabase está vazio.");
+    }
+    const payerEmail = testPayerEmail?.trim() || user.email;
     const returnUrl = requireEnvironment("APP_RETURN_URL");
     const placeholderResponse = await fetch(`${requireEnvironment("SUPABASE_URL")}/rest/v1/owner_subscriptions`, {
       method: "POST",
