@@ -24,6 +24,7 @@ export type AdminStoreData = {
   invalidOrders: { displayId: string; reason: string }[];
   expenses: Expense[];
   transactions: FinancialTransaction[];
+  clearedTransactionIds: string[];
   financeSettings: FinanceSettings;
   settings: StoreSettings;
   deliveryFee: number;
@@ -295,9 +296,8 @@ export async function fetchAdminStoreData(): Promise<AdminStoreData | null> {
     orders,
     invalidOrders,
     expenses: expensesResult.data.map(parseExpense),
-    transactions: transactionsResult.data
-      .filter((value) => !clearedTransactionIds.has(value.id))
-      .map(parseTransaction),
+    transactions: transactionsResult.data.map(parseTransaction),
+    clearedTransactionIds: [...clearedTransactionIds],
     financeSettings: store.financeSettings,
     settings: store.settings,
     deliveryFee: store.deliveryFee,

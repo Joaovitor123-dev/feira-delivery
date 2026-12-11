@@ -150,7 +150,9 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
   const [orderLookupNotice, setOrderLookupNotice] = useState("");
 
-  const availableProducts = useMemo(() => products.filter((product) => product.available && product.stock > 0), [products]);
+  const availableProducts = useMemo(() => products.filter((product) =>
+    product.available && product.stock >= (product.unit === "kg" ? 0.5 : 1),
+  ), [products]);
   const categories = ["Todos", ...new Set(availableProducts.map((product) => product.category))];
   const visibleProducts = availableProducts.filter((product) =>
     (category === "Todos" || product.category === category)
@@ -160,7 +162,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     const product = products.find((item) => item.id === line.productId);
     return product ? [{
       product,
-      quantity: product.unit === "kg" ? Math.max(1, Math.ceil(line.quantity)) : line.quantity,
+      quantity: line.quantity,
       offer: offerForProduct(product.id, offers),
       unitPrice: currentProductPrice(product, offers),
     }] : [];
@@ -295,11 +297,9 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
   };
 
   const changeQuantity = (product: Product, change: number) => {
-    const step = 1;
+    const step = product.unit === "kg" ? 0.5 : 1;
     const currentLine = cart.find((line) => line.productId === product.id);
-    const currentQuantity = product.unit === "kg"
-      ? Math.max(1, Math.ceil(currentLine?.quantity ?? 0))
-      : (currentLine?.quantity ?? 0);
+    const currentQuantity = currentLine?.quantity ?? 0;
     const nextQuantity = (currentLine ? currentQuantity : 0) + change * step;
     if (nextQuantity > product.stock) {
       setNotice(`Estoque disponível de ${product.name}: ${product.stock} ${product.unit}.`);
@@ -425,12 +425,7 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
         address,
         payment,
         ...(payment === "Pix" ? { receiptData, receiptName } : {}),
-        lines: cart.map((line) => {
-          const product = products.find((item) => item.id === line.productId);
-          return product?.unit === "kg"
-            ? { ...line, quantity: Math.max(1, Math.ceil(line.quantity)) }
-            : line;
-        }),
+        lines: cart,
       });
       if (!order) {
         setNotice("Um produto não está mais disponível na quantidade escolhida. Revise seu carrinho.");

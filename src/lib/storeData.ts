@@ -96,6 +96,8 @@ export type SoldProduct = {
 export const PRODUCTS_STORAGE_KEY = "feira-products-v2";
 export const ORDERS_STORAGE_KEY = "feira-orders-v1";
 export const EXPENSES_STORAGE_KEY = "feira-expenses-v1";
+export const FINANCIAL_TRANSACTIONS_STORAGE_KEY = "feira-financial-transactions-v1";
+export const FINANCIAL_TRANSACTION_CLEARS_STORAGE_KEY = "feira-financial-transaction-clears-v1";
 export const DELIVERY_FEE_STORAGE_KEY = "feira-delivery-fee-v1";
 export const FREE_DELIVERY_STORAGE_KEY = "feira-free-delivery-v1";
 export const STORE_SETTINGS_STORAGE_KEY = "feira-store-settings-v1";
@@ -361,6 +363,30 @@ export function isOffer(value: unknown): value is Offer {
     && typeof value.active === "boolean";
 }
 
+export function isFinancialTransaction(value: unknown): value is FinancialTransaction {
+  return typeof value === "object"
+    && value !== null
+    && "id" in value
+    && typeof value.id === "string"
+    && value.id.length > 0
+    && "kind" in value
+    && (value.kind === "income" || value.kind === "expense" || value.kind === "adjustment")
+    && "source" in value
+    && (value.source === "order" || value.source === "expense" || value.source === "manual")
+    && "description" in value
+    && typeof value.description === "string"
+    && "amount" in value
+    && typeof value.amount === "number"
+    && Number.isFinite(value.amount)
+    && value.amount !== 0
+    && "occurredOn" in value
+    && typeof value.occurredOn === "string"
+    && isExpenseDate(value.occurredOn)
+    && "paymentMethod" in value
+    && (value.paymentMethod === null || typeof value.paymentMethod === "string")
+    && (!("reversesId" in value) || value.reversesId === null || typeof value.reversesId === "string");
+}
+
 export function readOffers(tenantSlug: string): Offer[] {
   try {
     const saved = readTenantStorage(OFFERS_STORAGE_KEY, tenantSlug);
@@ -370,6 +396,32 @@ export function readOffers(tenantSlug: string): Offer[] {
     return parsed.filter(isOffer);
   } catch (error) {
     console.error("Não foi possível carregar as ofertas locais.", error);
+    return [];
+  }
+}
+
+export function readFinancialTransactions(tenantSlug: string): FinancialTransaction[] {
+  try {
+    const saved = readTenantStorage(FINANCIAL_TRANSACTIONS_STORAGE_KEY, tenantSlug);
+    if (!saved) return [];
+    const parsed: unknown = JSON.parse(saved);
+    if (!Array.isArray(parsed)) throw new Error("Formato de movimentações financeiras inválido.");
+    return parsed.filter(isFinancialTransaction);
+  } catch (error) {
+    console.error("Não foi possível carregar as movimentações financeiras locais.", error);
+    return [];
+  }
+}
+
+export function readClearedFinancialTransactionIds(tenantSlug: string): string[] {
+  try {
+    const saved = readTenantStorage(FINANCIAL_TRANSACTION_CLEARS_STORAGE_KEY, tenantSlug);
+    if (!saved) return [];
+    const parsed: unknown = JSON.parse(saved);
+    if (!Array.isArray(parsed)) throw new Error("Formato de histórico do caixa inválido.");
+    return [...new Set(parsed.filter((value): value is string => typeof value === "string" && value.length > 0))];
+  } catch (error) {
+    console.error("Não foi possível carregar o histórico local do caixa.", error);
     return [];
   }
 }
