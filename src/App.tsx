@@ -1987,12 +1987,25 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
     ? current > 0 ? "+100%" : "—"
     : `${current >= previous ? "+" : ""}${(((current - previous) / Math.abs(previous)) * 100).toFixed(1).replace(".", ",")}%`;
 
-  const paidToday = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn === today).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const paidToday = transactions
+    .filter((transaction) => transaction.source === "order"
+      && !clearedTransactionIdSet.has(transaction.id)
+      && transaction.occurredOn === today)
+    .reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
   const weekStartDate = new Date(`${today}T12:00:00`);
   weekStartDate.setDate(weekStartDate.getDate() - ((weekStartDate.getDay() + 6) % 7));
   const weekStart = localDateValue(weekStartDate);
-  const paidThisWeek = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn >= weekStart && transaction.occurredOn <= today).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
-  const paidThisMonth = transactions.filter((transaction) => transaction.source === "order" && transaction.occurredOn.slice(0, 7) === today.slice(0, 7)).reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const paidThisWeek = transactions
+    .filter((transaction) => transaction.source === "order"
+      && !clearedTransactionIdSet.has(transaction.id)
+      && transaction.occurredOn >= weekStart
+      && transaction.occurredOn <= today)
+    .reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
+  const paidThisMonth = transactions
+    .filter((transaction) => transaction.source === "order"
+      && !clearedTransactionIdSet.has(transaction.id)
+      && transaction.occurredOn.slice(0, 7) === today.slice(0, 7))
+    .reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
 
   const chartDays = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(`${toDate}T12:00:00`);
