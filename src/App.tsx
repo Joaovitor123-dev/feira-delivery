@@ -1947,7 +1947,8 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
   const rangeExpenses = expenses.filter((expense) => isInRange(expense.date));
   const rangeTransactions = transactions.filter((transaction) => isInRange(transaction.occurredOn));
   const visibleRangeTransactions = rangeTransactions.filter((transaction) => !clearedTransactionIdSet.has(transaction.id));
-  const rangeOrderTransactions = rangeTransactions.filter((transaction) => transaction.source === "order");
+  const rangeOrderTransactions = rangeTransactions.filter((transaction) =>
+    transaction.source === "order" && !clearedTransactionIdSet.has(transaction.id));
   const transactionById = new Map(transactions.map((transaction) => [transaction.id, transaction]));
   const orderProfitContribution = rangeOrderTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
   const expenseTotal = rangeExpenses.reduce((sum, expense) => sum + expense.amount, 0);
@@ -1958,7 +1959,9 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
   };
   const revenue = rangeOrderTransactions.reduce((sum, transaction) => sum + revenueEffect(transaction), 0);
   const profit = orderProfitContribution - expenseTotal;
-  const cashBalance = transactions.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const cashBalance = transactions
+    .filter((transaction) => !clearedTransactionIdSet.has(transaction.id))
+    .reduce((sum, transaction) => sum + transaction.amount, 0);
   const rangeCashBalance = visibleRangeTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
   const margin = orderProfitContribution !== 0 ? (profit / revenue) * 100 : 0;
   const unpaidOrders = orders.filter((order) => !order.paidAt && order.status !== "Cancelado");
