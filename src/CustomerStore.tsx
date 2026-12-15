@@ -300,7 +300,9 @@ export function CustomerStore({ products, offers, deliveryFee, freeDelivery, sto
     const step = product.unit === "kg" ? 0.5 : 1;
     const currentLine = cart.find((line) => line.productId === product.id);
     const currentQuantity = currentLine?.quantity ?? 0;
-    const nextQuantity = (currentLine ? currentQuantity : 0) + change * step;
+    const nextQuantity = currentLine
+      ? Math.round((currentQuantity + change * step) * 10) / 10
+      : change > 0 ? 1 : 0;
     if (nextQuantity > product.stock) {
       setNotice(`Estoque disponível de ${product.name}: ${product.stock} ${product.unit}.`);
       return;

@@ -530,3 +530,52 @@ export async function clearFinancialTransactions(storeId: string): Promise<numbe
   }
   return data;
 }
+
+export async function clearStoreExpenses(storeId: string): Promise<number> {
+  const { data, error } = await requireSupabase().rpc("clear_store_expenses", {
+    p_store_id: storeId,
+  });
+  if (error) throwQueryError("Não foi possível apagar as despesas", error);
+  if (typeof data !== "number" || !Number.isInteger(data) || data < 0) {
+    throw new Error("O servidor retornou uma contagem inválida de despesas apagadas.");
+  }
+  return data;
+}
+
+export async function clearStoreReceipts(storeId: string): Promise<number> {
+  const { data, error } = await requireSupabase().rpc("clear_store_receipts", {
+    p_store_id: storeId,
+  });
+  if (error) throwQueryError("Não foi possível apagar os recebimentos", error);
+  if (typeof data !== "number" || !Number.isInteger(data) || data < 0) {
+    throw new Error("O servidor retornou uma contagem inválida de recebimentos apagados.");
+  }
+  return data;
+}
+
+export async function clearStoreFinancialResult(storeId: string): Promise<{ expenses: number; receipts: number }> {
+  const { data, error } = await requireSupabase().rpc("clear_store_financial_result", {
+    p_store_id: storeId,
+  });
+  if (error) throwQueryError("Não foi possível apagar o resultado", error);
+  if (!data || typeof data !== "object"
+    || typeof data.expenses !== "number"
+    || typeof data.receipts !== "number") {
+    throw new Error("O servidor retornou uma resposta inválida ao apagar o resultado.");
+  }
+  return { expenses: data.expenses, receipts: data.receipts };
+}
+
+export async function clearAllStoreFinances(storeId: string): Promise<{ expenses: number; receipts: number; movements: number }> {
+  const { data, error } = await requireSupabase().rpc("clear_all_store_finances", {
+    p_store_id: storeId,
+  });
+  if (error) throwQueryError("Não foi possível apagar todos os dados financeiros", error);
+  if (!data || typeof data !== "object"
+    || typeof data.expenses !== "number"
+    || typeof data.receipts !== "number"
+    || typeof data.movements !== "number") {
+    throw new Error("O servidor retornou uma resposta inválida ao apagar todos os dados financeiros.");
+  }
+  return { expenses: data.expenses, receipts: data.receipts, movements: data.movements };
+}

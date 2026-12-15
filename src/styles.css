@@ -333,6 +333,9 @@ h1, h2, h3, p { margin-top: 0; }
 .finance-clear-button { padding: 8px 10px; border-color: #ecd8d5; color: #a85e54; font-size: 9px; }
 .finance-clear-button:hover:not(:disabled) { background: #fbf0ee; }
 .finance-clear-button:disabled { cursor: not-allowed; opacity: .55; }
+.finance-clear-all-button { border-color: #ecd8d5; color: #a85e54; }
+.finance-clear-all-button:hover { background: #fbf0ee; }
+.finance-section-actions { display: flex; align-items: center; gap: 7px; }
 .finance-chart-day { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; align-items: end; gap: 7px; text-align: center; }
 .finance-chart-bars { height: 100%; display: flex; align-items: end; justify-content: center; gap: 4px; border-bottom: 1px solid #e9eee9; }
 .finance-chart-bars > span { display: block; width: min(34%, 20px); min-height: 0; border-radius: 4px 4px 0 0; }

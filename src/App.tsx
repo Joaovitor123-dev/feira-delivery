@@ -1033,6 +1033,120 @@ function App() {
       : `${clearedCount} movimentação(ões) removida(s) do fluxo. O histórico foi preservado.`);
   };
 
+  const clearExpenses = async () => {
+    if (expenses.length === 0) {
+      setToast("Não há despesas para apagar.");
+      return;
+    }
+    if (!window.confirm("Apagar todas as despesas registradas? Os pedidos e o histórico do caixa serão preservados.")) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { clearStoreExpenses } = await loadAdminStore();
+        await clearStoreExpenses(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível apagar as despesas.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar as despesas.");
+        return;
+      }
+      setAdminDataReloadKey((current) => current + 1);
+    } else {
+      setExpenses([]);
+    }
+    setToast("Todas as despesas foram apagadas.");
+  };
+
+  const clearReceipts = async () => {
+    const confirmedCount = orders.filter((order) => order.paidAt).length;
+    if (confirmedCount === 0) {
+      setToast("Não há recebimentos confirmados para apagar.");
+      return;
+    }
+    if (!window.confirm("Apagar os recebimentos confirmados? Os pedidos serão mantidos e voltam a aguardar confirmação.")) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { clearStoreReceipts } = await loadAdminStore();
+        await clearStoreReceipts(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível apagar os recebimentos.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar os recebimentos.");
+        return;
+      }
+      setAdminDataReloadKey((current) => current + 1);
+    } else {
+      setOrders((current) => current.map((order) => ({ ...order, paidAt: undefined })));
+      setFinancialTransactions((current) => current.filter((transaction) => transaction.source !== "order"));
+    }
+    setToast("Todos os recebimentos confirmados foram apagados.");
+  };
+
+  const clearFinancialResult = async () => {
+    if (expenses.length === 0 && !orders.some((order) => order.paidAt)) {
+      setToast("Não há resultado financeiro para apagar.");
+      return;
+    }
+    if (!window.confirm("Apagar o resultado financeiro? Despesas e confirmações de recebimento serão removidas; os pedidos serão preservados.")) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { clearStoreFinancialResult } = await loadAdminStore();
+        await clearStoreFinancialResult(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível apagar o resultado financeiro.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar o resultado.");
+        return;
+      }
+      setAdminDataReloadKey((current) => current + 1);
+    } else {
+      setExpenses([]);
+      setOrders((current) => current.map((order) => ({ ...order, paidAt: undefined })));
+      setFinancialTransactions((current) => current.filter((transaction) => transaction.source !== "order" && transaction.source !== "expense"));
+    }
+    setToast("O resultado financeiro foi apagado.");
+  };
+
+  const clearAllFinances = async () => {
+    if (expenses.length === 0
+      && !orders.some((order) => order.paidAt)
+      && financialTransactions.length === 0) {
+      setToast("Não há dados financeiros para apagar.");
+      return;
+    }
+    if (!window.confirm("Apagar caixa, despesas, recebimentos e resultado financeiro? Os pedidos e produtos serão preservados.")) return;
+    if (supabase) {
+      if (!adminStoreId) {
+        setToast("A loja ainda não foi carregada.");
+        return;
+      }
+      try {
+        const { clearAllStoreFinances } = await loadAdminStore();
+        await clearAllStoreFinances(adminStoreId);
+      } catch (error) {
+        console.error("Não foi possível apagar todos os dados financeiros.", error);
+        setToast(error instanceof Error ? error.message : "Não foi possível apagar os dados financeiros.");
+        return;
+      }
+      setClearedFinancialTransactionIds((current) => [...new Set([...current, ...financialTransactions.map((transaction) => transaction.id)])]);
+      setAdminDataReloadKey((current) => current + 1);
+    } else {
+      setExpenses([]);
+      setOrders((current) => current.map((order) => ({ ...order, paidAt: undefined })));
+      setFinancialTransactions([]);
+      setClearedFinancialTransactionIds([]);
+    }
+    setToast("Caixa, despesas, recebimentos e resultado foram apagados.");
+  };
+
   const saveFinanceSettingsHandler = async (settings: FinanceSettings) => {
     if (supabase) {
       if (!adminStoreId) {
@@ -1337,6 +1451,10 @@ function App() {
             onConfirmPayment={confirmPayment}
             onAddMovement={addManualMovement}
             onClearCashflow={clearCashflow}
+            onClearExpenses={clearExpenses}
+            onClearReceipts={clearReceipts}
+            onClearFinancialResult={clearFinancialResult}
+            onClearAllFinances={clearAllFinances}
             onSaveFinanceSettings={saveFinanceSettingsHandler}
             onToast={setToast}
             isRemote={!!supabase}
@@ -1778,7 +1896,7 @@ function StorePage({ deliveryFee, freeDelivery, settings, tenantSlug, onDelivery
   </>;
 }
 
-function FinancePage({ orders, expenses, transactions, clearedTransactionIds, financeSettings, products, onAddExpense, onUpdateExpense, onDeleteExpense, onConfirmPayment, onAddMovement, onClearCashflow, onSaveFinanceSettings, onToast, isRemote }: {
+function FinancePage({ orders, expenses, transactions, clearedTransactionIds, financeSettings, products, onAddExpense, onUpdateExpense, onDeleteExpense, onConfirmPayment, onAddMovement, onClearCashflow, onClearExpenses, onClearReceipts, onClearFinancialResult, onClearAllFinances, onSaveFinanceSettings, onToast, isRemote }: {
   orders: Order[];
   expenses: Expense[];
   transactions: FinancialTransaction[];
@@ -1791,6 +1909,10 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
   onConfirmPayment: (databaseOrderId: string) => void;
   onAddMovement: (movement: { kind: "income" | "expense"; description: string; amount: number; occurredOn: string; paymentMethod: string }) => void;
   onClearCashflow: () => void;
+  onClearExpenses: () => void;
+  onClearReceipts: () => void;
+  onClearFinancialResult: () => void;
+  onClearAllFinances: () => void;
   onSaveFinanceSettings: (settings: FinanceSettings) => void;
   onToast: (message: string) => void;
   isRemote: boolean;
@@ -2000,6 +2122,7 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
       <div className="finance-actions">
         <button className="button-secondary" onClick={() => window.print()}><Icon name="chart" size={16} /> Exportar PDF</button>
         <button className="button-secondary" onClick={exportCsv}><Icon name="box" size={16} /> Exportar Excel</button>
+        <button className="button-secondary finance-clear-all-button" onClick={onClearAllFinances}><Icon name="trash" size={16} /> Apagar tudo</button>
         <button className="button-primary" onClick={() => setShowMovementForm(true)}><Icon name="plus" size={17} /> Movimentação</button>
       </div>
     </section>
@@ -2026,7 +2149,7 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
     {isRemote && orders.some((order) => orderIsInRange(order) && order.lines.some((line) => line.unitCost === null || line.unitCost === undefined)) && <p className="finance-warning">Há vendas sem custo unitário histórico cadastrado. Atualize o custo dos produtos; vendas anteriores não podem ser estimadas com segurança.</p>}
     <section className="finance-main-grid">
       <article className="panel finance-chart-panel">
-        <div className="panel-heading"><div><h2>Fluxo de caixa</h2><p>Entradas e saídas · {rangeLabel}</p></div><div className="finance-flow-summary"><strong className={rangeCashBalance < 0 ? "finance-negative" : "finance-positive"}>{money(rangeCashBalance)}</strong><button className="button-secondary finance-clear-button" disabled={visibleTransactions.length === 0} onClick={onClearCashflow}><Icon name="trash" size={14} /> Apagar fluxo de caixa</button></div></div>
+        <div className="panel-heading"><div><h2>Fluxo de caixa</h2><p>Entradas e saídas · {rangeLabel}</p></div><div className="finance-flow-summary"><strong className={rangeCashBalance < 0 ? "finance-negative" : "finance-positive"}>{money(rangeCashBalance)}</strong><button className="button-secondary finance-clear-button" disabled={visibleTransactions.length === 0} onClick={onClearCashflow}><Icon name="trash" size={14} /> Apagar caixa</button></div></div>
         <div className="finance-chart" role="img" aria-label="Gráfico de entradas e saídas dos últimos sete dias do período">
           {chartValues.map((item) => <div className="finance-chart-day" key={item.date}>
             <div className="finance-chart-bars">
@@ -2045,7 +2168,7 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
     </section>
     <section className="finance-main-grid finance-lower-grid">
       <article className="panel expense-panel">
-        <div className="panel-heading"><div><h2>Despesas da loja</h2><p>Contas pagas e pendentes, com histórico preservado.</p></div><button className="button-secondary" onClick={() => openExpenseForm()}><Icon name="plus" size={15} /> Nova despesa</button></div>
+        <div className="panel-heading"><div><h2>Despesas da loja</h2><p>Contas pagas e pendentes, com histórico preservado.</p></div><div className="finance-section-actions"><button className="button-secondary finance-clear-button" disabled={expenses.length === 0} onClick={onClearExpenses}><Icon name="trash" size={14} /> Apagar despesas</button><button className="button-secondary" onClick={() => openExpenseForm()}><Icon name="plus" size={15} /> Nova despesa</button></div></div>
         {sortedExpenses.length === 0 ? <div className="report-empty">Nenhuma despesa registrada. Adicione uma para apurar o resultado.</div> : <div className="expense-list">{sortedExpenses.map((expense) => <article className="expense-row finance-expense-row" key={expense.id}>
           <span className="expense-icon"><Icon name="box" size={17} /></span>
           <div className="expense-details"><strong>{expense.description}</strong><small>{expense.category} · {expense.date} · vence {expense.dueDate}</small></div>
@@ -2061,7 +2184,7 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
     </section>
     <section className="finance-main-grid finance-lower-grid">
       <article className="panel finance-obligations-panel">
-        <div className="panel-heading"><div><h2>Contas a receber</h2><p>{unpaidOrders.length} pedido(s) aguardando confirmação · {overdueOrders.length} vencido(s)</p></div></div>
+        <div className="panel-heading"><div><h2>Contas a receber</h2><p>{unpaidOrders.length} pedido(s) aguardando confirmação · {overdueOrders.length} vencido(s)</p></div><button className="button-secondary finance-clear-button" disabled={!orders.some((order) => order.paidAt)} onClick={onClearReceipts}><Icon name="trash" size={14} /> Apagar recebimentos</button></div>
         {unpaidOrders.length === 0 ? <div className="report-empty">Nenhum pedido aguardando recebimento.</div> : <div className="finance-obligation-list">{unpaidOrders.slice(0, 10).map((order) => <div className="finance-obligation-row" key={order.databaseId ?? order.id}><span><strong>{order.id} · {order.customer}</strong><small>Vencimento {order.paymentDueDate ?? "—"} · {order.payment}</small></span><b className={order.paymentDueDate && order.paymentDueDate < today ? "finance-negative" : ""}>{money(order.total)}</b><button onClick={() => onConfirmPayment(order.databaseId ?? order.id)}>Confirmar recebimento</button></div>)}</div>}
       </article>
       <article className="panel finance-settings-panel">
@@ -2078,7 +2201,7 @@ function FinancePage({ orders, expenses, transactions, clearedTransactionIds, fi
     </section>
     <section className="finance-main-grid finance-lower-grid">
       <article className="panel expense-panel">
-        <div className="panel-heading"><div><h2>Produtos mais rentáveis</h2><p>Resultado por custo unitário capturado no pedido.</p></div></div>
+        <div className="panel-heading"><div><h2>Produtos mais rentáveis</h2><p>Resultado por custo unitário capturado no pedido.</p></div><button className="button-secondary finance-clear-button" disabled={expenses.length === 0 && !orders.some((order) => order.paidAt)} onClick={onClearFinancialResult}><Icon name="trash" size={14} /> Apagar resultado</button></div>
         {mostProfitable.length === 0 ? <div className="report-empty">Sem vendas pagas no período selecionado.</div> : <div className="finance-payment-list">{mostProfitable.map((item) => <div className="finance-payment-row" key={`${item.name}-${item.unit}`}><span><strong>{item.name}</strong><small>{item.quantity.toLocaleString("pt-BR")} {item.unit} · venda {money(item.revenue)}</small></span><b>{item.known ? money(item.revenue - item.cost) : "Custo não cadastrado"}</b></div>)}</div>}
         {products.some((product) => product.costPrice === null || product.costPrice === undefined) && <small className="finance-muted-note">Alguns produtos ainda não têm custo cadastrado.</small>}
       </article>
